@@ -16,7 +16,6 @@ from torch import nn
 
 from ultralytics.nn.autobackend import check_class_names
 from ultralytics.nn.modules import (
-    SpatialAttention,
     AIFI,
     C1,
     C2,
