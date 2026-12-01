@@ -20,6 +20,7 @@ from ultralytics.nn.tasks import (
     DetectionModel,
     OBBModel,
     PoseModel,
+    PoseSegmentModel,
     SegmentationModel,
     SemanticSegmentationModel,
     WorldModel,
@@ -123,6 +124,12 @@ class YOLO(Model):
                 "trainer": yolo.pose.PoseTrainer,
                 "validator": yolo.pose.PoseValidator,
                 "predictor": yolo.pose.PosePredictor,
+            },
+            "pose_segment": {
+                "model": PoseSegmentModel,
+                "trainer": yolo.pose_segment.PoseSegmentTrainer,
+                "validator": yolo.pose_segment.PoseSegmentValidator,
+                "predictor": yolo.pose_segment.PoseSegmentPredictor,
             },
             "obb": {
                 "model": OBBModel,

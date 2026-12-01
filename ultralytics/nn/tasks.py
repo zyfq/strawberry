@@ -63,6 +63,7 @@ from ultralytics.nn.modules import (
     LRPCHead,
     Pose,
     Pose26,
+    PoseSegment,
     RepC3,
     RepConv,
     RepNCSPELAN4,
@@ -101,6 +102,7 @@ from ultralytics.utils.loss import (
     v8DetectionLoss,
     v8OBBLoss,
     v8PoseLoss,
+    v8PoseSegmentLoss,
     v8SegmentationLoss,
 )
 from ultralytics.utils.ops import make_divisible
@@ -833,6 +835,48 @@ class PoseModel(DetectionModel):
     def init_criterion(self):
         """Initialize the loss criterion for the PoseModel."""
         loss = PoseLoss26 if isinstance(self.model[-1], Pose26) else v8PoseLoss
+        return E2ELoss(self, loss) if getattr(self.model[-1], "one2one_cv2", None) is not None else loss(self)
+
+
+class PoseSegmentModel(DetectionModel):
+    """YOLO pose-segment model for joint detection, instance segmentation, and keypoint estimation.
+
+    This class extends DetectionModel with a PoseSegment head, so a single forward pass predicts boxes, class scores,
+    mask coefficients/prototypes, and keypoints.
+
+    Attributes:
+        kpt_shape (tuple): Shape of keypoints data (num_keypoints, num_dimensions).
+
+    Methods:
+        __init__: Initialize YOLO pose-segment model.
+        init_criterion: Initialize the loss criterion for joint pose-segment training.
+
+    Examples:
+        Initialize a pose-segment model
+        >>> model = PoseSegmentModel("yolov8n-seg-pose.yaml", ch=3, nc=2, data_kpt_shape=(2, 3))
+    """
+
+    def __init__(self, cfg="yolov8-seg-pose.yaml", ch=3, nc=None, data_kpt_shape=(None, None), verbose=True):
+        """Initialize Ultralytics YOLO PoseSegment model.
+
+        Args:
+            cfg (str | dict): Model configuration file path or dict.
+            ch (int): Number of input channels.
+            nc (int, optional): Number of classes.
+            data_kpt_shape (tuple): Keypoint shape (num_keypoints, num_dims) that overrides the YAML `kpt_shape` if set.
+            verbose (bool): Whether to display model information during initialization.
+        """
+        if not isinstance(cfg, dict):
+            cfg = yaml_model_load(cfg)  # load model YAML
+        if any(data_kpt_shape) and list(data_kpt_shape) != list(cfg["kpt_shape"]):
+            LOGGER.info(f"Overriding model.yaml kpt_shape={cfg['kpt_shape']} with kpt_shape={data_kpt_shape}")
+            cfg["kpt_shape"] = data_kpt_shape
+        super().__init__(cfg=cfg, ch=ch, nc=nc, verbose=verbose)
+        self.kpt_shape = cfg["kpt_shape"]
+
+    def init_criterion(self):
+        """Initialize the loss criterion for joint detection, segmentation, and keypoint training."""
+        loss = v8PoseSegmentLoss
         return E2ELoss(self, loss) if getattr(self.model[-1], "one2one_cv2", None) is not None else loss(self)
 
 
@@ -2236,6 +2280,12 @@ def parse_model(d, ch, verbose=True):
                 args[2] = make_divisible(min(args[2], max_channels) * width, 8)
             if m in {Detect, YOLOEDetect, Segment, Segment26, YOLOESegment, YOLOESegment26, Pose, Pose26, OBB, OBB26}:
                 m.legacy = legacy
+        elif m is PoseSegment:
+            seg_args, pose_args = args  # YAML: [[nc, nm, npr], kpt_shape]
+            seg_nc, seg_nm, seg_npr = seg_args
+            seg_npr = make_divisible(min(seg_npr, max_channels) * width, 8)
+            args = [seg_nc, seg_nm, seg_npr, pose_args, reg_max, end2end, [ch[x] for x in f]]
+            m.legacy = legacy
         elif m is Depth:
             args = [*args[:1], [ch[x] for x in f]]  # c_mid, ch tuple; drops the legacy mode arg old checkpoints store
         elif m is SemanticSegment:
@@ -2334,6 +2384,8 @@ def guess_model_task(model):
             return "detect"
         if "semanticsegment" in m:
             return "semantic"
+        if "posesegment" in m:
+            return "pose_segment"
         if "segment" in m:
             return "segment"
         if "pose" in m:
@@ -2358,6 +2410,8 @@ def guess_model_task(model):
         for m in model.modules():
             if isinstance(m, SemanticSegment):
                 return "semantic"
+            elif isinstance(m, PoseSegment):
+                return "pose_segment"
             elif isinstance(m, (Segment, YOLOESegment)):
                 return "segment"
             elif isinstance(m, Classify):
@@ -2381,6 +2435,8 @@ def guess_model_task(model):
         model = Path(model)
         if "-sem" in model.stem or "semantic" in model.parts:
             return "semantic"
+        elif "-seg-pose" in model.stem or "-pose-seg" in model.stem:
+            return "pose_segment"
         elif "-seg" in model.stem or "segment" in model.parts:
             return "segment"
         elif "-cls" in model.stem or "classify" in model.parts:

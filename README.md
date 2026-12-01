@@ -1,302 +1,324 @@
-<div align="center">
-  <p>
-    <a href="https://www.ultralytics.com/yolo/yolo27?utm_source=github&utm_medium=social&utm_campaign=yolo27-launch-2026&utm_content=banner" target="_blank">
-      <img width="100%" src="https://raw.githubusercontent.com/ultralytics/assets/main/yolov8/banner-yolov8.png" alt="Ultralytics YOLO banner"></a>
-  </p>
+# 基于 YOLOv8 的草莓实例分割 + 采摘关键点检测多任务融合算法 —— 落地方案
 
-[中文](https://docs.ultralytics.com/zh) | [한국어](https://docs.ultralytics.com/ko) | [日本語](https://docs.ultralytics.com/ja) | [Русский](https://docs.ultralytics.com/ru) | [Deutsch](https://docs.ultralytics.com/de) | [Français](https://docs.ultralytics.com/fr) | [Español](https://docs.ultralytics.com/es) | [Português](https://docs.ultralytics.com/pt) | [Türkçe](https://docs.ultralytics.com/tr) | [Tiếng Việt](https://docs.ultralytics.com/vi) | [العربية](https://docs.ultralytics.com/ar) <br>
+> 面向落地实施的技术方案，覆盖标签格式、模型输入输出、训练/推理流程、评价指标、代码改动清单、标注与验证要点。
+> 模型基座：`Ulteraa-YOLOv8Plus_Joint_Pose_Segmentation`（YOLOv8 8.2.74 fork，已实现 pose_segment 联合任务）。
+> 数据基座：`data/StrawDI_Db1`（分割掩码）+ `data/Strawberry_YOLO_Pose`（检测框 + 成熟度 + 关键点）。
 
-<div>
-    <a href="https://github.com/ultralytics/ultralytics/actions/workflows/ci.yml"><img src="https://github.com/ultralytics/ultralytics/actions/workflows/ci.yml/badge.svg" alt="Ultralytics CI"></a>
-    <a href="https://clickpy.clickhouse.com/dashboard/ultralytics"><img src="https://static.pepy.tech/badge/ultralytics" alt="Ultralytics Downloads"></a>
-    <a href="https://discord.com/invite/ultralytics"><img alt="Ultralytics Discord" src="https://img.shields.io/discord/1089800235347353640?logo=discord&logoColor=white&label=Discord&color=blue"></a>
-    <a href="https://community.ultralytics.com"><img alt="Ultralytics Forums" src="https://img.shields.io/discourse/users?server=https%3A%2F%2Fcommunity.ultralytics.com&logo=discourse&label=Forums&color=blue"></a>
-    <a href="https://www.reddit.com/r/ultralytics/"><img alt="Ultralytics Reddit" src="https://img.shields.io/reddit/subreddit-subscribers/ultralytics?style=flat&logo=reddit&logoColor=white&label=Reddit&color=blue"></a>
-    <br>
-    <a href="https://console.paperspace.com/github/ultralytics/ultralytics"><img src="https://assets.paperspace.io/img/gradient-badge.svg" alt="Run Ultralytics on Gradient"></a>
-    <a href="https://colab.research.google.com/github/ultralytics/ultralytics/blob/main/examples/tutorial.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open Ultralytics In Colab"></a>
-    <a href="https://www.kaggle.com/models/ultralytics/yolo26"><img src="https://kaggle.com/static/images/open-in-kaggle.svg" alt="Open Ultralytics In Kaggle"></a>
-    <a href="https://mybinder.org/v2/gh/ultralytics/ultralytics/HEAD?labpath=examples%2Ftutorial.ipynb"><img src="https://mybinder.org/badge_logo.svg" alt="Open Ultralytics In Binder"></a>
-</div>
-</div>
-<br>
+---
 
-<div align="center">
-  <a href="https://trendshift.io/repositories/1556?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-1556" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/1556" alt="ultralytics%2Fultralytics | Trendshift" width="250" height="55"/></a>
-</div>
-<br>
+## 0. 结论速览（先看这里）
 
-[Ultralytics](https://www.ultralytics.com) creates cutting-edge, state-of-the-art (SOTA) [YOLO models](https://www.ultralytics.com/yolo) built on years of foundational research in computer vision and AI. Constantly updated for performance and flexibility, our models are **fast**, **accurate**, and **easy to use**. They excel at [object detection](https://docs.ultralytics.com/tasks/detect), [instance segmentation](https://docs.ultralytics.com/tasks/segment), [semantic segmentation](https://docs.ultralytics.com/tasks/semantic), [depth estimation](https://docs.ultralytics.com/tasks/depth), [image classification](https://docs.ultralytics.com/tasks/classify), [pose estimation](https://docs.ultralytics.com/tasks/pose), and [oriented object detection](https://docs.ultralytics.com/tasks/obb) tasks, and can [track](https://docs.ultralytics.com/modes/track) detected objects across video frames.
+| 项 | 结论 |
+|---|---|
+| 模型基座 | Ulteraa fork（PoseSegment 联合头），不动官方 8.4.177 |
+| 成熟度 | **2 类**：0 = ripe（成熟，2847 实例）、1 = unripe（未熟，15050 实例），比例约 1:5.3 |
+| 关键点 | **2 点**：kp0 = fruit_top（近似果蒂 stem）、kp1 = picking_point（采摘点），`kpt_shape=[2,3]` |
+| 分割 | 复用 StrawDI 的 PNG 实例掩码（像素值 = 实例 ID）转 polygon |
+| 标签 | 统一 JSON 中间格式 → 转 fork 的 txt 格式 |
+| 关键改造 | `nc=2`、`kpt_shape=[2,3]`、独立 seg 损失增益、新增采摘点像素误差指标、修 17 点硬编码 |
+| 最大数据风险 | 26% 目标无关键点、类别 1:5 不均衡、val 仅 99 张 |
 
-Find detailed documentation in the [Ultralytics Docs](https://docs.ultralytics.com). Get support via [GitHub Issues](https://github.com/ultralytics/ultralytics/issues/new/choose). Join discussions on [Discord](https://discord.com/invite/ultralytics), [Reddit](https://www.reddit.com/r/ultralytics/), and the [Ultralytics Community Forums](https://community.ultralytics.com)!
+---
 
-Request an Enterprise License for commercial use at [Ultralytics Licensing](https://www.ultralytics.com/license).
+## 1. 数据现状盘点
 
-<a href="https://platform.ultralytics.com/ultralytics/yolo26" target="_blank">
-  <img width="100%" src="https://raw.githubusercontent.com/ultralytics/assets/refs/heads/main/yolo/performance-comparison.png" alt="YOLO26 performance plots">
-</a>
+### 1.1 两份数据各自的角色
 
-<div align="center">
-  <a href="https://github.com/ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-github.png" width="2%" alt="Ultralytics GitHub"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="2%" alt="space">
-  <a href="https://www.linkedin.com/company/ultralytics/"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-linkedin.png" width="2%" alt="Ultralytics LinkedIn"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="2%" alt="space">
-  <a href="https://twitter.com/ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-twitter.png" width="2%" alt="Ultralytics Twitter"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="2%" alt="space">
-  <a href="https://www.youtube.com/ultralytics?sub_confirmation=1"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-youtube.png" width="2%" alt="Ultralytics YouTube"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="2%" alt="space">
-  <a href="https://www.tiktok.com/@ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-tiktok.png" width="2%" alt="Ultralytics TikTok"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="2%" alt="space">
-  <a href="https://ultralytics.com/bilibili"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-bilibili.png" width="2%" alt="Ultralytics BiliBili"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="2%" alt="space">
-  <a href="https://discord.com/invite/ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-discord.png" width="2%" alt="Ultralytics Discord"></a>
-</div>
+| 数据 | 路径 | 提供什么 | 缺什么 |
+|---|---|---|---|
+| StrawDI_Db1 | `data/StrawDI_Db1` | 图像 + **实例分割掩码**（PNG，像素值=实例ID，单通道） | 无成熟度、无关键点、无 txt |
+| Strawberry_YOLO_Pose | `data/Strawberry_YOLO_Pose` | 图像 + **检测框 + 2 类成熟度 + 5 关键点**（YOLO-Pose txt + LabelMe JSON 源） | txt 里无分割 polygon |
 
-## 📄 Documentation
+### 1.2 关键事实（已实测核实）
 
-See below for quickstart installation and usage examples. For comprehensive guidance on training, validation, prediction, and deployment, refer to our full [Ultralytics Docs](https://docs.ultralytics.com).
+- 图像：3094 张（train 2796 / val 99 / test 199），尺寸 1008×756。
+- 成熟度类别只有 **2 类**，不是策划书里的 3 类：
+  - `0 = ripe` 成熟：2847 个实例
+  - `1 = unripe` 未熟：15050 个实例（**类别严重不均衡**）
+- 关键点 5 个（LabelMe 源标注，非"5 果实点 + 1 采摘点"）：`picking_point`(13055)、`fruit_top`(13139)、`fruit_bottom`(13060)、`left_grasping_point`(13088)、`right_grasping_point`(13112)。
+  - 即：**1 个采摘点 + 4 个果实点**，没有独立的"果蒂 stem"点。
+- **4625 个目标（约 26%）关键点全为空**（visibility 全 0），只有检测框 + 类别。
+- 1212 个 bbox 超出图像边界被裁切（记录在 `bbox_adjustments.json`）。
+- 分割掩码（StrawDI PNG）与检测框/关键点（LabelMe）是**两套来源**，需要按实例对齐合并。
 
-<details open>
-<summary>Install</summary>
+---
 
-Install the `ultralytics` package, including all [requirements](https://github.com/ultralytics/ultralytics/blob/main/pyproject.toml), in a [**Python>=3.8**](https://www.python.org/) environment with [**PyTorch>=1.8**](https://pytorch.org/get-started/locally/).
+## 2. 标签方案
 
-[![PyPI - Version](https://img.shields.io/pypi/v/ultralytics?logo=pypi&logoColor=white)](https://pypi.org/project/ultralytics/) [![Ultralytics Downloads](https://static.pepy.tech/badge/ultralytics)](https://clickpy.clickhouse.com/dashboard/ultralytics) [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/ultralytics?logo=python&logoColor=gold)](https://pypi.org/project/ultralytics/)
+### 2.1 关键点定义（最终，已与你对齐）
 
-```bash
-pip install ultralytics
+`kpt_shape = [2, 3]`，每个点是 `(x, y, visibility)`，x/y 归一化到 [0,1]，visibility：0=未标注、1=标注但遮挡、2=可见。
+
+- **kp0 = fruit_top**：果实顶部，**近似果蒂 stem**（萼片与果柄连接处）。
+- **kp1 = picking_point**：**采摘点**（果梗切割点，即网络要输出的"最佳采摘点"）。
+- 删除 `fruit_bottom / left_grasping_point / right_grasping_point` 三个果实点（3D 位姿用的，纯 2D 用不上）。
+- **果梗方向 / 倾角**：`θ = atan2(picking_point.y − fruit_top.y, picking_point.x − fruit_top.x)`。
+- **flip_idx = [0, 1]**：两个点都在果实中轴线上，水平翻转时 x→1−x 但**语义不交换**（策划书里强调的"草莓中心和果柄根部的语义 ID 不应该交换"就是这个）。
+
+> 好处：fruit_top 和 picking_point 现成都已标注，**不需要新增人工标注**，只要在转换时从 5 点里挑出这 2 点、丢掉其余 3 点即可。
+
+### 2.2 统一 JSON 中间格式（推荐，符合策划书"不强行合并成一个 YOLO txt"）
+
+每张图一个 JSON（或每 split 一个 JSON），作为**标注唯一真源**：
+
+```json
+{
+  "image": { "file_name": "1.png", "width": 1008, "height": 756 },
+  "annotations": [
+    {
+      "category_id": 1,
+      "bbox": [761.5, 237.0, 833.5, 313.5],
+      "segmentation": [[x1, y1, x2, y2, ...]],
+      "keypoints": [fruit_top_x, fruit_top_y, fruit_top_v, picking_x, picking_y, picking_v]
+    }
+  ]
+}
 ```
 
-For alternative installation methods, including [Conda](https://anaconda.org/conda-forge/ultralytics), [Docker](https://hub.docker.com/r/ultralytics/ultralytics), and building from source via Git, please consult the [Quickstart Guide](https://docs.ultralytics.com/quickstart).
+字段约定：`bbox` 用像素坐标 `[x1, y1, x2, y2]`；`segmentation` 是 polygon 像素坐标；`keypoints` 是 2 个点的扁平 `[x, y, v]` 序列（共 6 个数）。类别 `0=ripe / 1=unripe`。
 
-[![Conda Version](https://img.shields.io/conda/vn/conda-forge/ultralytics?logo=condaforge)](https://anaconda.org/conda-forge/ultralytics) [![Docker Image Version](https://img.shields.io/docker/v/ultralytics/ultralytics?sort=semver&logo=docker)](https://hub.docker.com/r/ultralytics/ultralytics) [![Ultralytics Docker Pulls](https://img.shields.io/docker/pulls/ultralytics/ultralytics?logo=docker)](https://hub.docker.com/r/ultralytics/ultralytics)
+### 2.3 训练 txt 格式（fork 的解析器要求）
 
-</details>
+fork 的 `data/utils.py::verify_image_label_seg_pos` 只认下面这种带关键字的格式（每行一个实例）：
 
-<details open>
-<summary>Usage</summary>
-
-### CLI
-
-You can use Ultralytics YOLO directly from the Command Line Interface (CLI) with the `yolo` command:
-
-```bash
-# Predict using a pretrained YOLO model (e.g., YOLO26n) on an image
-yolo predict model=yolo26n.pt source='https://ultralytics.com/images/bus.jpg'
+```
+id: {class_id} bbox: {cx} {cy} {w} {h} keypoints: {x1} {y1} {v1} {x2} {y2} {v2} segmentations: {px1} {py1} {px2} {py2} ...
 ```
 
-The `yolo` command supports various tasks and modes, accepting additional arguments like `imgsz=640`. Explore the YOLO [CLI Docs](https://docs.ultralytics.com/usage/cli) for more examples.
+所有坐标归一化。例如（2 关键点）：
 
-### Python
-
-Ultralytics YOLO can also be integrated directly into your Python projects. It accepts the same [configuration arguments](https://docs.ultralytics.com/usage/cfg) as the CLI:
-
-```python
-from ultralytics import YOLO
-
-# Load a pretrained YOLO26n model
-model = YOLO("yolo26n.pt")
-
-# Train the model on the COCO8 dataset for 100 epochs
-train_results = model.train(
-    data="coco8.yaml",  # Path to dataset configuration file
-    epochs=100,  # Number of training epochs
-    imgsz=640,  # Image size for training
-    device="cpu",  # Device to run on (e.g., 'cpu', 0, [0,1,2,3])
-)
-
-# Evaluate the model's performance on the validation set
-metrics = model.val()
-
-# Perform object detection on an image
-results = model("path/to/image.jpg")  # Predict on an image
-results[0].show()  # Display results
-
-# Export the model to ONNX format for deployment
-path = model.export(format="onnx")  # Returns the path to the exported model
+```
+id: 1 bbox: 0.791 0.364 0.071 0.101 keypoints: 0.775 0.339 2 0.758 0.313 2 segmentations: 0.755 0.313 0.762 0.318 ...
 ```
 
-Discover more examples in the YOLO [Python Docs](https://docs.ultralytics.com/usage/python).
+**转换脚本职责**（新写一个 `build_dataset.py`）：
+1. 读 LabelMe JSON（`Strawberry_YOLO_Pose/images/*/*.json`）取 bbox + 类别 + 5 关键点，**挑 fruit_top、picking_point 两点**。
+2. 读 StrawDI 掩码 PNG（`StrawDI_Db1/*/label/*.png`），把每个实例 ID 的连通域转成 polygon，与 bbox 按实例对齐。
+3. 合并成一个实例一行，输出上面格式的 txt。
+4. 生成 strawberry 的 `data.yaml`（见 §9）。
+5. 对 4625 个无关键点目标：关键点写 `0 0 0 0 0 0`（v=0），bbox+seg 照常输出——这些目标只监督检测/分割，不监督关键点。
 
-</details>
+> 说明：fork 这个 `id: bbox: keypoints: segmentations:` 是作者自造的字符串格式，比较脆（解析靠 `split("id:")` 这类字符串切分，且重复行去重那一段有个 `segment_list` 未定义的 bug）。有两个选择：**(A)** 保留该格式、只写转换脚本（改动最小）；**(B)** 重写解析器为更干净的空格分隔单行格式。建议先走 A 快速跑通，等验证脚本稳定后再考虑 B。
 
-## ✨ Models
+---
 
-> **[YOLO27 — Coming Soon](https://docs.ultralytics.com/models/yolo27/):** Preview the upcoming family, currently undergoing final R&D. Models are not yet available, and no launch date is set.
+## 3. 网络结构设计
 
-Ultralytics supports a wide range of YOLO models, from early versions like [YOLOv3](https://docs.ultralytics.com/models/yolov3) to the latest [YOLO26](https://docs.ultralytics.com/models/yolo26). The tables below showcase YOLO26 models pretrained on [COCO](https://docs.ultralytics.com/datasets/detect/coco) for [Detection](https://docs.ultralytics.com/tasks/detect), [Segmentation](https://docs.ultralytics.com/tasks/segment), and [Pose Estimation](https://docs.ultralytics.com/tasks/pose). [Semantic Segmentation](https://docs.ultralytics.com/tasks/semantic) models are pretrained on [Cityscapes](https://docs.ultralytics.com/datasets/semantic/cityscapes), [Depth Estimation](https://docs.ultralytics.com/tasks/depth) models are pretrained on a broad multi-dataset mix and evaluated on [NYU Depth V2](https://cs.nyu.edu/~fergus/datasets/nyu_depth_v2.html), [Classification](https://docs.ultralytics.com/tasks/classify) models are pretrained on [ImageNet](https://docs.ultralytics.com/datasets/classify/imagenet), and [OBB](https://docs.ultralytics.com/tasks/obb) models are pretrained on [DOTAv1](https://docs.ultralytics.com/datasets/obb/dota-v2#dota-v10). [Tracking](https://docs.ultralytics.com/modes/track) mode is compatible with Detection, Segmentation, Pose, and OBB models. The listed [pretrained models](https://docs.ultralytics.com/models) download automatically from the latest Ultralytics [release](https://github.com/ultralytics/assets/releases) on first use.
+### 3.1 总体架构
 
-<a href="https://docs.ultralytics.com/tasks" target="_blank">
-    <img width="100%" src="https://cdn.ul.run/i/c99d914c3958d0755b5a3d7204b6f24a.avif" alt="Ultralytics YOLO supported tasks">
-</a>
-<br>
-<br>
+```
+输入 640×640×3
+   │
+YOLOv8 Backbone（CSPDarknet：Conv/C2f/SPPF）  ← 暂不改，先验证多任务能训
+   │  P3/8, P4/16, P5/32
+PAN-FPN Neck（自顶向下 + 自底向上）
+   │  15(P3)  18(P4)  21(P5)
+   └──────────┬──────────┘
+        PoseSegment 联合头（fork 已实现，继承 Detect）
+        ├─ Detect 分支：cv2(4×16 框) + cv3(nc 类)
+        ├─ Seg 分支：   proto(32 掩码原型) + cv4_seg(32 掩码系数)
+        └─ Pose 分支：  cv4_pose(2×3=6 关键点)
+```
 
-<details open><summary>Detection (COCO)</summary>
+改动只发生在 head 的 `PoseSegment` 类和参数，backbone/neck 不动。
 
-Explore the [Detection Docs](https://docs.ultralytics.com/tasks/detect) for usage examples. These models are trained on the [COCO dataset](https://cocodataset.org/), featuring 80 object classes.
+### 3.2 各分支细节（对应 fork `nn/modules/head.py::PoseSegment`）
 
-| Model                                                                  | size<br><sup>(pixels)</sup> | mAP<sup>val<br>50-95</sup> | mAP<sup>val<br>50-95(e2e)</sup> | Speed<br><sup>CPU ONNX<br>(ms)</sup> | Speed<br><sup>T4 TensorRT10<br>(ms)</sup> | params<br><sup>(M)</sup> | FLOPs<br><sup>(B)</sup> |
-| ---------------------------------------------------------------------- | --------------------------- | -------------------------- | ------------------------------- | ------------------------------------ | ----------------------------------------- | ------------------------ | ----------------------- |
-| [YOLO26n](https://platform.ultralytics.com/ultralytics/yolo26/yolo26n) | 640                         | 40.9                       | 40.1                            | 38.9 ± 0.7                           | 1.7 ± 0.0                                 | 2.4                      | 5.5                     |
-| [YOLO26s](https://platform.ultralytics.com/ultralytics/yolo26/yolo26s) | 640                         | 48.6                       | 47.8                            | 87.2 ± 0.9                           | 2.5 ± 0.0                                 | 9.5                      | 20.9                    |
-| [YOLO26m](https://platform.ultralytics.com/ultralytics/yolo26/yolo26m) | 640                         | 53.1                       | 52.5                            | 220.0 ± 1.4                          | 4.7 ± 0.1                                 | 20.4                     | 68.4                    |
-| [YOLO26l](https://platform.ultralytics.com/ultralytics/yolo26/yolo26l) | 640                         | 55.0                       | 54.4                            | 286.2 ± 2.0                          | 6.2 ± 0.2                                 | 24.8                     | 86.8                    |
-| [YOLO26x](https://platform.ultralytics.com/ultralytics/yolo26/yolo26x) | 640                         | 57.5                       | 56.9                            | 525.8 ± 4.0                          | 11.8 ± 0.2                                | 55.7                     | 194.4                   |
+- **Detect 分支**：`cv2` 输出 `4×reg_max`（reg_max=16，DFL 分布），`cv3` 输出 `nc`。对草莓 `nc=2`。
+- **Seg 分支**：`proto` 从 P3 生成 32 个共享掩码原型（128×128）；`cv4_seg` 每个 anchor 输出 32 个掩码系数。最终掩码 = 系数 × 原型线性组合（`einsum`）。
+- **Pose 分支**：`cv4_pose` 每个 anchor 输出 `nk = kpt_shape[0]*kpt_shape[1] = 6`。关键点坐标按 anchor 中心 + stride 解码，visibility 过 sigmoid。
 
-- **mAP<sup>val</sup>** values refer to single-model single-scale performance on the [COCO val2017](https://cocodataset.org/) dataset. See [YOLO Performance Metrics](https://docs.ultralytics.com/guides/yolo-performance-metrics) for details. <br>Reproduce with `yolo val detect data=coco.yaml device=0`
-- **Speed** metrics are averaged over COCO val images using an [Amazon EC2 P4d](https://aws.amazon.com/ec2/instance-types/p4/) instance. CPU speeds measured with [ONNX](https://onnx.ai/) export. GPU speeds measured with [TensorRT](https://developer.nvidia.com/tensorrt) export. <br>Reproduce with `yolo val detect data=coco.yaml batch=1 device=0|cpu`
+### 3.3 多任务融合方式（核心）
 
-</details>
+fork 的融合不是"三个独立模型拼起来"，而是三条关键设计：
 
-<details><summary>Segmentation (COCO)</summary>
+1. **共享表征**：一个 backbone + 一个 neck，三个任务共享 P3/P4/P5 特征。
+2. **单次正样本匹配**：`v8PoseSegmentLoss.__call__` 里 `TaskAlignedAssigner` **只调用一次**，得到 `fg_mask` 和 `target_gt_idx`；box 损失、seg 损失、keypoint 损失**共用同一批正样本与同一个 GT 实例索引**。这正是策划书要求的"检测损失只算一次、Pose 损失用同一批匹配结果"。
+3. **联合损失端到端**：六项损失求和后一次反传，三个任务在同一梯度上互相约束。
 
-Refer to the [Segmentation Docs](https://docs.ultralytics.com/tasks/segment) for usage examples. These models are trained on [COCO-Seg](https://docs.ultralytics.com/datasets/segment/coco), including 80 classes.
+### 3.4 可选增强（论文创新点，用消融实验验证）
 
-| Model                                                                          | size<br><sup>(pixels)</sup> | mAP<sup>box<br>50-95(e2e)</sup> | mAP<sup>mask<br>50-95(e2e)</sup> | Speed<br><sup>CPU ONNX<br>(ms)</sup> | Speed<br><sup>T4 TensorRT10<br>(ms)</sup> | params<br><sup>(M)</sup> | FLOPs<br><sup>(B)</sup> |
-| ------------------------------------------------------------------------------ | --------------------------- | ------------------------------- | -------------------------------- | ------------------------------------ | ----------------------------------------- | ------------------------ | ----------------------- |
-| [YOLO26n-seg](https://platform.ultralytics.com/ultralytics/yolo26/yolo26n-seg) | 640                         | 39.6                            | 33.9                             | 53.3 ± 0.5                           | 2.1 ± 0.0                                 | 2.7                      | 9.3                     |
-| [YOLO26s-seg](https://platform.ultralytics.com/ultralytics/yolo26/yolo26s-seg) | 640                         | 47.3                            | 40.0                             | 118.4 ± 0.9                          | 3.3 ± 0.0                                 | 10.4                     | 34.5                    |
-| [YOLO26m-seg](https://platform.ultralytics.com/ultralytics/yolo26/yolo26m-seg) | 640                         | 52.5                            | 44.1                             | 328.2 ± 2.4                          | 6.7 ± 0.1                                 | 23.6                     | 121.7                   |
-| [YOLO26l-seg](https://platform.ultralytics.com/ultralytics/yolo26/yolo26l-seg) | 640                         | 54.4                            | 45.5                             | 387.0 ± 3.7                          | 8.0 ± 0.1                                 | 28.0                     | 140.1                   |
-| [YOLO26x-seg](https://platform.ultralytics.com/ultralytics/yolo26/yolo26x-seg) | 640                         | 56.5                            | 47.0                             | 787.0 ± 6.8                          | 16.4 ± 0.1                                | 62.8                     | 314.0                   |
+- **CTFM（跨任务特征融合模块）**：在 Seg 分支和 Pose 分支之间加交互（通道注意力/门控），让分割轮廓帮助关键点定位。策划书已把它列为重点创新模块。
+- **BiFPN**（替换 PAN-FPN Neck）：戴硕论文用了，降参数量 + 多尺度双向融合。
+- **MSCA 注意力**（加在 backbone）：戴硕论文用于果梗细长特征的增强。
 
-- **mAP<sup>val</sup>** values are for single-model single-scale on the [COCO val2017](https://cocodataset.org/) dataset. See [YOLO Performance Metrics](https://docs.ultralytics.com/guides/yolo-performance-metrics) for details. <br>Reproduce with `yolo val segment data=coco.yaml device=0`
-- **Speed** metrics are averaged over COCO val images using an [Amazon EC2 P4d](https://aws.amazon.com/ec2/instance-types/p4/) instance. CPU speeds measured with [ONNX](https://onnx.ai/) export. GPU speeds measured with [TensorRT](https://developer.nvidia.com/tensorrt) export. <br>Reproduce with `yolo val segment data=coco.yaml batch=1 device=0|cpu`
+> 落地顺序建议：**先跑通 fork 原版（不改结构）→ 再逐个加 CTFM / BiFPN / MSCA 做消融**。不要一上来就全改，否则出了问题分不清是数据还是结构。
 
-</details>
+---
 
-<details><summary>Semantic Segmentation (Cityscapes)</summary>
+## 4. 损失函数与优化
 
-See the [Semantic Segmentation Docs](https://docs.ultralytics.com/tasks/semantic) for usage examples. These models are trained on [Cityscapes](https://docs.ultralytics.com/datasets/semantic/cityscapes), including 19 classes.
+### 4.1 联合损失（fork `utils/loss.py::v8PoseSegmentLoss`）
 
-| Model                                                                          | size<br><sup>(pixels)</sup> | mIoU<sup>val</sup> | Speed<br><sup>RTX3090 PyTorch<br>(ms)</sup> | params<br><sup>(M)</sup> | FLOPs<br><sup>(B)</sup> |
-| ------------------------------------------------------------------------------ | --------------------------- | ------------------ | ------------------------------------------- | ------------------------ | ----------------------- |
-| [YOLO26n-sem](https://platform.ultralytics.com/ultralytics/yolo26/yolo26n-sem) | 1024 &times; 2048           | 78.3               | 4.4 ± 0.0                                   | 1.6                      | 23.8                    |
-| [YOLO26s-sem](https://platform.ultralytics.com/ultralytics/yolo26/yolo26s-sem) | 1024 &times; 2048           | 80.8               | 8.4 ± 0.0                                   | 6.5                      | 91.0                    |
-| [YOLO26m-sem](https://platform.ultralytics.com/ultralytics/yolo26/yolo26m-sem) | 1024 &times; 2048           | 82.0               | 19.9 ± 0.1                                  | 14.3                     | 305.5                   |
-| [YOLO26l-sem](https://platform.ultralytics.com/ultralytics/yolo26/yolo26l-sem) | 1024 &times; 2048           | 82.9               | 26.5 ± 0.1                                  | 17.8                     | 388.2                   |
-| [YOLO26x-sem](https://platform.ultralytics.com/ultralytics/yolo26/yolo26x-sem) | 1024 &times; 2048           | 83.6               | 48.9 ± 0.2                                  | 40.1                     | 866.9                   |
+6 项损失，索引与增益如下：
 
-- **mIoU<sup>val</sup>** values are for single-model single-scale on the [Cityscapes](https://www.cityscapes-dataset.com/) validation set. <br>Reproduce with `yolo semantic val data=cityscapes.yaml device=0 imgsz=2048`
-- **Speed** metrics are averaged over Cityscapes validation images using an RTX3090 instance. <br>Reproduce with `yolo semantic val data=cityscapes.yaml batch=1 device=0|cpu imgsz=2048`
+| 索引 | 损失 | 内容 | 增益（hyp） |
+|---|---|---|---|
+| 0 | box | CIoU（BboxLoss + DFL） | `hyp.box` = 7.5 |
+| 1 | seg | 掩码 BCE（单实例 mask loss） | **复用 `hyp.box`（需修）** |
+| 2 | pose | 关键点坐标（OKS 风格 KeypointLoss） | `hyp.pose` = 12.0 |
+| 3 | cls | BCE 分类 | `hyp.cls` = 0.5 |
+| 4 | dfl | 分布焦点损失 | `hyp.dfl` = 1.5 |
+| 5 | kobj | 关键点可见性 BCE | `hyp.kobj` = 1.0 |
 
-</details>
+总损失 = `(box+seg+pose+cls+dfl+kobj) × batch_size`。
 
-<details><summary>Depth Estimation (NYU Depth V2)</summary>
+### 4.2 需要修正的问题
 
-See the [Depth Estimation Docs](https://docs.ultralytics.com/tasks/depth) for usage examples. These models are pretrained on a broad multi-dataset mix and evaluated on the [NYU Depth V2](https://cs.nyu.edu/~fergus/datasets/nyu_depth_v2.html) Eigen test split, predicting per-pixel depth in meters.
+1. **seg 增益复用 `hyp.box`**：`loss[1] *= self.hyp.box`，语义不对。建议在 default.yaml 增加 `seg: 7.5`，改成 `loss[1] *= self.hyp.seg`，方便独立调。
+2. **OKS sigma 对草莓 2 点不适用**：fork 里 `kpt_shape==[17,3]` 才用 COCO 的 OKS_SIGMA，否则 `ones(nkpt)/nkpt`（均匀权重）。草莓 2 点建议直接改成 **L1/SmoothL1 坐标损失**（按 bbox 面积归一化），或者给 2 个点各设一个固定 sigma（如 0.05~0.1）。目标就是"采摘点像素级准"。
+3. **不可见关键点不参与坐标损失**：fork 已用 `kpt_mask = gt_kpt[...,2] != 0` 把 v=0 的点排除出坐标损失，只让 `kobj` 学可见性——正确，保留。这天然兼容 26% 无关键点目标（它们 v 全 0，不产生 pose 损失）。
+4. **类别不均衡 ripe:unripe ≈ 1:5.3**：ultralytics 默认 BCE 无类别权重。建议：(a) 开 focal loss（`fl_gamma=1.5`）；或 (b) 监控 per-class AP，必要时对 unripe 降采样 / 对 ripe 过采样。
 
-| Model                                                                              | size<br><sup>(pixels)</sup> | delta1<sup>NYU</sup> | abs_rel<sup>NYU</sup> | rmse<sup>NYU</sup> | Speed<br><sup>CPU ONNX<br>(ms)</sup> | Speed<br><sup>T4 TensorRT10<br>(ms)</sup> | params<br><sup>(M)</sup> | FLOPs<br><sup>(B)</sup> |
-| ---------------------------------------------------------------------------------- | --------------------------- | -------------------- | --------------------- | ------------------ | ------------------------------------ | ----------------------------------------- | ------------------------ | ----------------------- |
-| [YOLO26n-depth](https://platform.ultralytics.com/ultralytics/yolo26/yolo26n-depth) | 768                         | 0.882                | 0.109                 | 0.414              | 272.0 ± 27.2                         | 2.7 ± 0.1                                 | 6.3                      | 46.9                    |
-| [YOLO26s-depth](https://platform.ultralytics.com/ultralytics/yolo26/yolo26s-depth) | 768                         | 0.896                | 0.104                 | 0.399              | 393.7 ± 13.1                         | 3.8 ± 0.0                                 | 13.2                     | 68.0                    |
-| [YOLO26m-depth](https://platform.ultralytics.com/ultralytics/yolo26/yolo26m-depth) | 768                         | 0.921                | 0.089                 | 0.364              | 621.5 ± 49.7                         | 6.0 ± 0.1                                 | 23.3                     | 130.4                   |
-| [YOLO26l-depth](https://platform.ultralytics.com/ultralytics/yolo26/yolo26l-depth) | 768                         | 0.930                | 0.083                 | 0.351              | 821.9 ± 50.7                         | 7.7 ± 0.1                                 | 27.7                     | 157.0                   |
-| [YOLO26x-depth](https://platform.ultralytics.com/ultralytics/yolo26/yolo26x-depth) | 768                         | 0.933                | 0.080                 | 0.344              | 1240.9 ± 73.3                        | 13.6 ± 0.2                                | 57.0                     | 301.7                   |
+### 4.3 优化器与超参建议
 
-- **delta1<sup>NYU</sup>** is the percentage of pixels where the predicted depth is within a factor of 1.25 of the ground truth, on the NYU Depth V2 Eigen test split (654 images) with multi-scale + horizontal-flip TTA and log-least-squares alignment.
-- Single-scale accuracy without TTA is reproducible with `yolo depth val model=yolo26n-depth.pt data=nyu-depth.yaml imgsz=768 device=0` (substitute `model=` for each size), which uses median (scale-only) alignment and scores lower: delta1 0.783 (n), 0.793 (s), 0.840 (m), 0.853 (l), 0.860 (x).
-- **abs_rel** is the mean absolute relative error between predicted and ground-truth depth values.
-- **rmse** is the root mean squared error in meters.
-- **Speed** is inference-only latency (pre/post-processing excluded) at `imgsz=768`, `batch=1`, reported as mean ± std over timed runs after warmup. **CPU ONNX** is ONNX Runtime fp32 on a 32-core Intel Xeon (Skylake); **T4 TensorRT10** is TensorRT fp16 on a Tesla T4.
-- **params** and **FLOPs** are measured at 768×768, the training resolution of the released weights.
+- 优化器：SGD momentum=0.937（ultralytics 默认）起步；不稳可换 AdamW lr=1e-3。
+- 输入尺寸：`imgsz=640` 起步（数据 1008×756，640 够用；果梗细节要求高可升 1024，别用 fork 脚本里的 1920，显存爆炸）。
+- `overlap_mask=True`、`mask_ratio=4`（fork 默认）。
+- `single_cls=False`（fork 的 yolo_practice.py 里写了 `single_cls=True`，草莓是 2 类，必须关掉）。
 
-</details>
+---
 
-<details><summary>Classification (ImageNet)</summary>
+## 5. 模型输入输出
 
-Consult the [Classification Docs](https://docs.ultralytics.com/tasks/classify) for usage examples. These models are trained on [ImageNet](https://docs.ultralytics.com/datasets/classify/imagenet), covering 1000 classes.
+### 5.1 输入
 
-| Model                                                                          | size<br><sup>(pixels)</sup> | acc<br><sup>top1</sup> | acc<br><sup>top5</sup> | Speed<br><sup>CPU ONNX<br>(ms)</sup> | Speed<br><sup>T4 TensorRT10<br>(ms)</sup> | params<br><sup>(M)</sup> | FLOPs<br><sup>(B) at 224</sup> |
-| ------------------------------------------------------------------------------ | --------------------------- | ---------------------- | ---------------------- | ------------------------------------ | ----------------------------------------- | ------------------------ | ------------------------------ |
-| [YOLO26n-cls](https://platform.ultralytics.com/ultralytics/yolo26/yolo26n-cls) | 224                         | 71.4                   | 90.1                   | 5.0 ± 0.3                            | 1.1 ± 0.0                                 | 2.8                      | 0.4                            |
-| [YOLO26s-cls](https://platform.ultralytics.com/ultralytics/yolo26/yolo26s-cls) | 224                         | 76.0                   | 92.9                   | 7.9 ± 0.2                            | 1.3 ± 0.0                                 | 6.7                      | 1.5                            |
-| [YOLO26m-cls](https://platform.ultralytics.com/ultralytics/yolo26/yolo26m-cls) | 224                         | 78.1                   | 94.2                   | 17.2 ± 0.4                           | 2.0 ± 0.0                                 | 11.6                     | 4.8                            |
-| [YOLO26l-cls](https://platform.ultralytics.com/ultralytics/yolo26/yolo26l-cls) | 224                         | 79.0                   | 94.6                   | 23.2 ± 0.3                           | 2.8 ± 0.0                                 | 14.1                     | 6.0                            |
-| [YOLO26x-cls](https://platform.ultralytics.com/ultralytics/yolo26/yolo26x-cls) | 224                         | 79.9                   | 95.0                   | 41.4 ± 0.9                           | 3.8 ± 0.0                                 | 29.6                     | 13.5                           |
+- 单目 RGB，`640×640×3`（letterbox 保持比例 + 灰边填充）。
+- 推理时可用 `imgsz=[640,1024]` 等矩形输入减少形变。
 
-- **acc** values represent model accuracy on the [ImageNet](https://www.image-net.org/) dataset validation set. <br>Reproduce with `yolo val classify data=path/to/ImageNet device=0`
-- **Speed** metrics are averaged over ImageNet val images using an [Amazon EC2 P4d](https://aws.amazon.com/ec2/instance-types/p4/) instance. CPU speeds measured with [ONNX](https://onnx.ai/) export. GPU speeds measured with [TensorRT](https://developer.nvidia.com/tensorrt) export. <br>Reproduce with `yolo val classify data=path/to/ImageNet batch=1 device=0|cpu`
+### 5.2 输出（一次前向 + 后处理）
 
-</details>
+对每个检测到的草莓实例：
 
-<details><summary>Pose (COCO)</summary>
+| 字段 | 含义 |
+|---|---|
+| `bbox` | 包围框 (x1,y1,x2,y2)，像素坐标 |
+| `cls` | 成熟度 0=ripe / 1=unripe |
+| `conf` | 置信度 |
+| `mask` | 实例分割掩码（二值，原图尺寸） |
+| `keypoints` | 2 个点：fruit_top、picking_point（像素坐标 + 可见性） |
 
-See the [Pose Estimation Docs](https://docs.ultralytics.com/tasks/pose) for usage examples. These models are trained on [COCO-Pose](https://docs.ultralytics.com/datasets/pose/coco), focusing on the 'person' class.
+派生输出（给下游控制模块）：
 
-| Model                                                                            | size<br><sup>(pixels)</sup> | mAP<sup>pose<br>50-95(e2e)</sup> | mAP<sup>pose<br>50(e2e)</sup> | Speed<br><sup>CPU ONNX<br>(ms)</sup> | Speed<br><sup>T4 TensorRT10<br>(ms)</sup> | params<br><sup>(M)</sup> | FLOPs<br><sup>(B)</sup> |
-| -------------------------------------------------------------------------------- | --------------------------- | -------------------------------- | ----------------------------- | ------------------------------------ | ----------------------------------------- | ------------------------ | ----------------------- |
-| [YOLO26n-pose](https://platform.ultralytics.com/ultralytics/yolo26/yolo26n-pose) | 640                         | 57.2                             | 83.3                          | 40.3 ± 0.5                           | 1.8 ± 0.0                                 | 2.9                      | 7.6                     |
-| [YOLO26s-pose](https://platform.ultralytics.com/ultralytics/yolo26/yolo26s-pose) | 640                         | 63.0                             | 86.6                          | 85.3 ± 0.9                           | 2.7 ± 0.0                                 | 10.4                     | 24.1                    |
-| [YOLO26m-pose](https://platform.ultralytics.com/ultralytics/yolo26/yolo26m-pose) | 640                         | 68.8                             | 89.6                          | 218.0 ± 1.5                          | 5.0 ± 0.1                                 | 21.5                     | 73.3                    |
-| [YOLO26l-pose](https://platform.ultralytics.com/ultralytics/yolo26/yolo26l-pose) | 640                         | 70.4                             | 90.5                          | 275.4 ± 2.4                          | 6.5 ± 0.1                                 | 25.9                     | 91.7                    |
-| [YOLO26x-pose](https://platform.ultralytics.com/ultralytics/yolo26/yolo26x-pose) | 640                         | 71.6                             | 91.6                          | 565.4 ± 3.0                          | 12.2 ± 0.2                                | 57.6                     | 202.3                   |
+- **采摘点像素坐标 (u, v)** = `picking_point`。
+- **果梗倾角 θ** = `atan2(dy, dx)`，`d = picking_point − fruit_top`。
+- **成熟度** = `cls`。
+- **动作建议**（见 5.3）。
 
-- **mAP<sup>val</sup>** values are for single-model single-scale on the [COCO Keypoints val2017](https://docs.ultralytics.com/datasets/pose/coco) dataset. See [YOLO Performance Metrics](https://docs.ultralytics.com/guides/yolo-performance-metrics) for details. <br>Reproduce with `yolo val pose data=coco-pose.yaml device=0`
-- **Speed** metrics are averaged over COCO val images using an [Amazon EC2 P4d](https://aws.amazon.com/ec2/instance-types/p4/) instance. CPU speeds measured with [ONNX](https://onnx.ai/) export. GPU speeds measured with [TensorRT](https://developer.nvidia.com/tensorrt) export. <br>Reproduce with `yolo val pose data=coco-pose.yaml batch=1 device=0|cpu`
+> fork 的推理输出结构是"分割 + 位姿"两条支路分别 NMS 后再合成 `Results`（`models/yolo/pose_segment/predict.py`）。这一步需要核对：NMS 后 seg 支路和 pose 支路的实例要**按 box 一一对应**，否则 mask 和关键点会对错实例。这是 fork 最需要仔细测试的地方。
 
-</details>
+### 5.3 动作门控（采 / 复采 / 跳过）
 
-<details><summary>Oriented Bounding Boxes (DOTAv1)</summary>
+按置信度与关键点可见性分档（策划书口径，阈值后续标定）：
 
-Check the [OBB Docs](https://docs.ultralytics.com/tasks/obb) for usage examples. These models are trained on [DOTAv1](https://docs.ultralytics.com/datasets/obb/dota-v2#dota-v10), including 15 classes.
+- `conf ≥ 0.5` 且 picking_point 可见（v≈2）→ **采**，输出 (u,v,θ)。
+- `conf ∈ [0.3, 0.5)` 或 picking_point 遮挡（v=1）→ **复采**（换视角/二次确认）。
+- `conf < 0.3` 或 ripe 目标无关键点 → **跳过**。
 
-| Model                                                                          | size<br><sup>(pixels)</sup> | mAP<sup>test<br>50-95(e2e)</sup> | mAP<sup>test<br>50(e2e)</sup> | Speed<br><sup>CPU ONNX<br>(ms)</sup> | Speed<br><sup>T4 TensorRT10<br>(ms)</sup> | params<br><sup>(M)</sup> | FLOPs<br><sup>(B)</sup> |
-| ------------------------------------------------------------------------------ | --------------------------- | -------------------------------- | ----------------------------- | ------------------------------------ | ----------------------------------------- | ------------------------ | ----------------------- |
-| [YOLO26n-obb](https://platform.ultralytics.com/ultralytics/yolo26/yolo26n-obb) | 1024                        | 52.4                             | 78.9                          | 97.7 ± 0.9                           | 2.8 ± 0.0                                 | 2.4                      | 14.8                    |
-| [YOLO26s-obb](https://platform.ultralytics.com/ultralytics/yolo26/yolo26s-obb) | 1024                        | 54.8                             | 80.9                          | 218.0 ± 1.4                          | 4.9 ± 0.1                                 | 9.8                      | 56.7                    |
-| [YOLO26m-obb](https://platform.ultralytics.com/ultralytics/yolo26/yolo26m-obb) | 1024                        | 55.3                             | 81.0                          | 579.2 ± 3.8                          | 10.2 ± 0.3                                | 21.2                     | 184.9                   |
-| [YOLO26l-obb](https://platform.ultralytics.com/ultralytics/yolo26/yolo26l-obb) | 1024                        | 56.2                             | 81.6                          | 735.6 ± 3.1                          | 13.0 ± 0.2                                | 25.6                     | 232.4                   |
-| [YOLO26x-obb](https://platform.ultralytics.com/ultralytics/yolo26/yolo26x-obb) | 1024                        | 56.7                             | 81.7                          | 1485.7 ± 11.5                        | 30.5 ± 0.9                                | 57.6                     | 520.1                   |
+---
 
-- **mAP<sup>test</sup>** values are for single-model multiscale performance on the [DOTAv1 test set](https://captain-whu.github.io/DOTA/dataset.html). <br>Reproduce by `yolo val obb data=DOTAv1.yaml device=0 split=test` and submit merged results to the [DOTA evaluation server](https://captain-whu.github.io/DOTA/evaluation.html).
-- **Speed** metrics are averaged over [DOTAv1 val images](https://docs.ultralytics.com/datasets/obb/dota-v2#dota-v10) using an [Amazon EC2 P4d](https://aws.amazon.com/ec2/instance-types/p4/) instance. CPU speeds measured with [ONNX](https://onnx.ai/) export. GPU speeds measured with [TensorRT](https://developer.nvidia.com/tensorrt) export. <br>Reproduce by `yolo val obb data=DOTAv1.yaml batch=1 device=0|cpu`
+## 6. 训练流程（三阶段，来自策划书）
 
-</details>
+### 第一阶段：两个独立基线（论文对照组）
 
-## 🧩 Integrations
+- YOLOv8-seg：只训分割（用 StrawDI 掩码转的 seg 标签）。
+- YOLOv8-pose：只训关键点（用 Strawberry_YOLO_Pose 的 2 点标签）。
+- 目的：给出单任务 mAP 基线，证明融合模型不掉点。
 
-Our key integrations with leading AI platforms extend the functionality of Ultralytics' offerings, enhancing tasks like dataset labeling, training, visualization, and model management. Discover how Ultralytics, in collaboration with partners like [Weights & Biases](https://docs.ultralytics.com/integrations/weights-biases), [Comet ML](https://docs.ultralytics.com/integrations/comet), [Roboflow](https://docs.ultralytics.com/integrations/roboflow), and [Intel OpenVINO](https://docs.ultralytics.com/integrations/openvino), can optimize your AI workflow. Explore more at [Ultralytics Integrations](https://docs.ultralytics.com/integrations).
+### 第二阶段：基础 Seg-Pose 融合模型
 
-<a href="https://platform.ultralytics.com" target="_blank">
-    <img width="100%" src="https://github.com/ultralytics/assets/raw/main/yolov8/banner-integrations.png" alt="Ultralytics active learning integrations">
-</a>
+- 用 fork 的 PoseSegment，`nc=2`、`kpt_shape=[2,3]`，从 COCO 预训练权重微调（或从头训）。
+- 目标：把分割 + 关键点 + 检测三条支路跑通，loss 全部收敛。
 
-## 🤝 Contribute
+### 第三阶段：改进与消融
 
-We thrive on community collaboration! Ultralytics YOLO wouldn't be the SOTA framework it is without contributions from developers like you. Please see our [Contributing Guide](https://docs.ultralytics.com/help/contributing) to get started. We also welcome your feedback—share your experience by completing our [Survey](https://www.ultralytics.com/survey?utm_source=github&utm_medium=social&utm_campaign=Survey). A huge **Thank You** 🙏 to everyone who contributes!
+- 加 CTFM / BiFPN / MSCA，逐个消融，验证对采摘点精度和 mAP 的提升。
+- 关键点加权损失（果柄局部特征增强）也放这阶段试。
 
-<!-- SVG image from https://opencollective.com/ultralytics/contributors.svg?width=1280 -->
+---
 
-[![Ultralytics open-source contributors](https://raw.githubusercontent.com/ultralytics/assets/main/im/image-contributors.png)](https://github.com/ultralytics/ultralytics/graphs/contributors)
+## 7. 推理流程与后处理
 
-We look forward to your contributions to help make the Ultralytics ecosystem even better!
+1. 预处理：letterbox 到 640×640。
+2. 前向：PoseSegment 输出（检测框 + 掩码原型/系数 + 关键点）。
+3. NMS：对检测框做 NMS，得到保留实例。
+4. 掩码解码：`process_mask` 用原型 × 系数生成实例掩码，resize 回原图。
+5. 关键点解码：`scale_coords` 把关键点缩放回原图。
+6. 派生：采摘点 (u,v) + 倾角 θ + 成熟度。
+7. 动作门控输出"采/复采/跳过"。
 
-## 📜 License
+---
 
-Ultralytics offers two licensing options to suit different needs:
+## 8. 评价指标
 
-- **AGPL-3.0 License**: This [OSI-approved](https://opensource.org/license/agpl-3.0) open-source license is perfect for students, researchers, and enthusiasts. It encourages open collaboration and knowledge sharing. See the [LICENSE](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) file for full details.
-- **Ultralytics Enterprise License**: For development and production use, this license enables seamless integration of Ultralytics software and AI models into business products and services, including internal tools, automated workflows, and production deployments, bypassing the open-source requirements of AGPL-3.0. To get started, please contact us via [Ultralytics Licensing](https://www.ultralytics.com/license).
+### 8.1 检测 + 分割（复用 fork 的 PoseSegmentMetrics）
 
-## 📞 Contact
+- Box：mAP50、mAP50-95（分 ripe / unripe 两类）。
+- Mask：mAP50、mAP50-95（分两类）。
 
-For bug reports and feature requests related to Ultralytics software, please visit [GitHub Issues](https://github.com/ultralytics/ultralytics/issues). For questions, discussions, and community support, join our active communities on [Discord](https://discord.com/invite/ultralytics), [Reddit](https://www.reddit.com/r/ultralytics/), and the [Ultralytics Community Forums](https://community.ultralytics.com). We're here to help with all things Ultralytics!
+### 8.2 关键点（fork 现有 + 新增）
 
-<br>
-<div align="center">
-  <a href="https://github.com/ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-github.png" width="3%" alt="Ultralytics GitHub"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="3%" alt="space">
-  <a href="https://www.linkedin.com/company/ultralytics/"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-linkedin.png" width="3%" alt="Ultralytics LinkedIn"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="3%" alt="space">
-  <a href="https://twitter.com/ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-twitter.png" width="3%" alt="Ultralytics Twitter"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="3%" alt="space">
-  <a href="https://www.youtube.com/ultralytics?sub_confirmation=1"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-youtube.png" width="3%" alt="Ultralytics YouTube"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="3%" alt="space">
-  <a href="https://www.tiktok.com/@ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-tiktok.png" width="3%" alt="Ultralytics TikTok"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="3%" alt="space">
-  <a href="https://ultralytics.com/bilibili"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-bilibili.png" width="3%" alt="Ultralytics BiliBili"></a>
-  <img src="https://github.com/ultralytics/assets/raw/main/social/logo-transparent.png" width="3%" alt="space">
-  <a href="https://discord.com/invite/ultralytics"><img src="https://github.com/ultralytics/assets/raw/main/social/logo-social-discord.png" width="3%" alt="Ultralytics Discord"></a>
-</div>
+fork 现有：Pose mAP（基于 OKS 的 kpt_iou）。但 OKS 是人体姿态指标，对草莓采摘点**不够**。**必须新增两个面向落地的指标**（这是本项目的验收核心，参考你之前的产业口径）：
+
+- **采摘点像素误差**：`‖pred_picking − gt_picking‖`，报告均值 / 中位数 / 命中率（如 <3px、<5px 比例）。
+- **果梗倾角误差**：`|θ_pred − θ_gt|`（度），报告均值 / <10° 比例。
+
+### 8.3 部署指标
+
+- 参数量 / 模型大小：目标 <5 MB（戴硕改进版 4.4MB，可作为参照）。
+- 推理速度：目标 ≥30 FPS（边缘端）。
+
+---
+
+## 9. 需修改的代码模块与配置项（清单）
+
+fork 根目录：`Ulteraa-YOLOv8Plus_Joint_Pose_Segmentation/`
+
+| # | 文件 | 改动 | 原因 |
+|---|---|---|---|
+| 1 | `yolov8-seg.yaml`（根目录） | 头参数 `[1,32,256]` → `[2,32,256]`，`kpt_shape:[17,3]` → `[2,3]` | nc=2、关键点 2 个 |
+| 2 | 新建 `data/strawberry.yaml` | path、train/val/test、`nc:2`、`names:[ripe,unripe]`、`kpt_shape:[2,3]`、`flip_idx:[0,1]` | 数据集配置 |
+| 3 | 新建 `build_dataset.py` | JSON + 掩码 → fork txt（§2.3） | 生成训练标签 |
+| 4 | `ultralytics/data/utils.py::verify_image_label_seg_pos` | 确认 nkpt 从 yaml 读（已参数化）；修 `segment_list` 未定义 bug；决定保留/重写格式 | 标签解析 |
+| 5 | `ultralytics/utils/loss.py::v8PoseSegmentLoss` | seg 增益改用独立 `hyp.seg`；关键点损失换 L1 或固定 sigma | 损失修正 |
+| 6 | `ultralytics/utils/metrics.py` / `models/yolo/pose_segment/val.py` | 新增采摘点像素误差 + 倾角误差指标 | 落地验收 |
+| 7 | `cfg/default.yaml` | 加 `seg` 增益项 | 支持 5 的独立增益 |
+| 8 | `models/yolo/pose_segment/predict.py` | 核对 seg/pose 两支路 NMS 后实例对齐；kpt_shape 取 `self.model.kpt_shape` | 推理正确性 |
+| 9 | `check_missing.py` | `len==51` → `len==6` | 17 点硬编码 |
+| 10 | 训练脚本 `yolo_train.py`/`yolo_practice.py` | `single_cls=False`、`imgsz=640`、数据路径改本地 | 训练参数 |
+| 11 | `nn/modules/head.py::PoseSegment` | `4 * 16` → `4 * self.reg_max`（规范，非必须） | 可维护性 |
+
+**注意**：fork 里写死了 COCO 的 `person` 类名、17 关键点、`segmentation.yaml` 的 `/home/fariborz...` 绝对路径，这些都要换成草莓的本地配置。
+
+---
+
+## 10. 数据标注与效果验证重点
+
+### 10.1 标注一致性（最容易踩坑的地方）
+
+1. **关键点可见性语义要统一**：0=未标注、1=遮挡、2=可见。遮挡果梗点要标 v=1 且**给出估计坐标**，别标 v=0——否则坐标损失直接跳过，模型学不到遮挡场景的果梗位置。
+2. **26% 无关键点目标**：这些目标 v 全 0，只监督检测/分割。要确认模型在这些目标上不会乱吐关键点（靠 kobj 损失学"无点"），否则推理时会输出置信度虚高的采摘点。
+3. **掩码与 bbox/关键点按实例对齐**：StrawDI 掩码（实例 ID）和 LabelMe bbox 是两套标注，转 polygon 时若实例 ID 对错，mask 会贴到别的草莓上。1212 个被裁边界 bbox 的掩码也要同步裁。
+4. **水平翻转**：fruit_top 和 picking_point 在果实中轴，flip 时坐标 x→1−x，但语义**不交换**，`flip_idx=[0,1]`。别写成 `[1,0]`（那是左右对称点的写法）。
+5. **增强同步**：HSV/翻转/缩放/Mosaic 时 image+bbox+mask+keypoints 必须同矩阵变换。fork 的 `augment.py` 已支持 segment+keypoint 联合变换，但 MixUp 初期关闭、Copy-Paste 后期再试（策划书口径）。
+
+### 10.2 效果验证
+
+1. **先看可视化再看数字**：用 fork 的 `pose_segment_visualoizer.py` 逐张看 picking_point 是否落在果梗上、mask 是否贴合果实轮廓，而不是落在背景/果肉上。
+2. **val 集偏小（99 张 / 568 目标）**：mAP 波动大，建议从 train 划 500 张做 val，或至少跑 3 次取均值。
+3. **验收主指标是采摘点像素误差 + 倾角误差**，不是 mAP——mAP 高不代表采摘点准（正是你之前强调的"成功率/节拍"口径）。
+4. **单类/分阶段对比**：单独报告 ripe / unripe 的指标，unripe（青果、体积差异大、易受背景干扰）通常更差，重点看它。
+
+---
+
+## 11. 落地风险与优先级建议
+
+| 风险 | 影响 | 建议 |
+|---|---|---|
+| fork 是 8.2.74 旧版 + 自造标签格式 | 调试成本高 | 先最小改动跑通，别急着重写 |
+| 关键点 26% 缺失 + 类别 1:5 不均衡 | pose 监督不足、unripe 泛化差 | 监控 kobj 损失与 per-class AP，必要时补标 |
+| seg/pose 两支路 NMS 实例错位 | mask 与采摘点对错实例 | 优先测 predict.py 的实例对齐 |
+| 果梗方向只用 fruit_top→picking_point 近似 | 倾角有系统误差 | 若 θ 误差不达标，再考虑补标真 stem 点 |
+| val 太小 | 指标不可信 | 扩 val 或多次取均值 |
+
+**建议落地顺序**：① 写 `build_dataset.py` 生成草莓标签 → ② 改 yaml/config 跑通 fork 训练（nc=2、2 关键点）→ ③ 加像素误差/倾角指标做验收 → ④ 再上 CTFM/BiFPN/MSCA 消融。

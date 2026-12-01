@@ -513,6 +513,110 @@ def verify_image_label(args: tuple) -> tuple | list:
         return [None, None, None, None, None, nm, nf, ne, nc, msg]
 
 
+def verify_image_label_seg_pos(args: tuple) -> tuple | list:
+    """Verify one image-label pair in the joint pose-segment (fork) text format.
+
+    Each label row is `id: <cls> bbox: <cx> <cy> <w> <h> keypoints: <x> <y> <v> ... segmentations: <x1> <y1> ...`
+    with all coordinates normalized to [0, 1].
+
+    Args:
+        args (tuple): Tuple of (im_file, lb_file, prefix, keypoint, num_cls, nkpt, ndim, single_cls).
+
+    Returns:
+        (tuple | list): Tuple of (im_file, lb, shape, segments, keypoints, nm, nf, ne, nc, msg), where lb is an (N, 5)
+            array of [cls, x, y, w, h], shape is (H, W), segments is a list of (K, 2) arrays, keypoints is an (N, nkpt,
+            3) array or None, and nm, nf, ne, nc are missing, found, empty, and corrupt counts.
+    """
+    im_file, lb_file, prefix, keypoint, num_cls, nkpt, ndim, single_cls = args
+    nm, nf, ne, nc, msg = 0, 0, 0, 0, ""
+    segments, keypoints = [], None
+    try:
+        # Verify images
+        msg, shape = check_image(im_file)
+        msg = f"{prefix}{msg}" if msg else ""
+
+        lb = np.zeros((0, 5), dtype=np.float32)
+        if os.path.isfile(lb_file):
+            nf = 1  # label found
+            rows, kpt_rows, segs = [], [], []
+            with open(lb_file, encoding="utf-8") as f:
+                for raw in f.read().splitlines():
+                    line = raw.strip()
+                    if not line:
+                        continue
+                    try:
+                        cls = int(line.split("id:")[1].split("bbox:")[0].strip())
+                        bbox = [float(x) for x in line.split("bbox:")[1].split("keypoints:")[0].split()]
+                        kpt = (
+                            [float(x) for x in line.split("keypoints:")[1].split("segmentations:")[0].split()]
+                            if keypoint
+                            else []
+                        )
+                        seg = [float(x) for x in line.split("segmentations:")[1].split()]
+                    except (IndexError, ValueError) as e:
+                        raise ValueError(f"invalid joint label line {line!r}") from e
+                    if len(bbox) != 4:
+                        raise ValueError(f"bbox requires 4 values, got {len(bbox)} in {line!r}")
+                    if keypoint and len(kpt) != nkpt * ndim:
+                        raise ValueError(f"keypoints require {nkpt * ndim} values, got {len(kpt)} in {line!r}")
+                    if len(seg) < 6 or len(seg) % 2:
+                        raise ValueError(f"segmentations need at least 3 (x, y) points in {line!r}")
+                    rows.append([cls, *bbox])
+                    kpt_rows.append(kpt)
+                    segs.append(np.asarray(seg, dtype=np.float32).reshape(-1, 2))
+
+            lb = np.asarray(rows, dtype=np.float32).reshape(-1, 5)
+            segments = segs
+            nl = len(lb)
+            if nl:
+                bbox_xy = lb[:, 1:5]
+                assert bbox_xy.max() <= 1.01, f"non-normalized or out of bounds coordinates {bbox_xy[bbox_xy > 1.01]}"
+                assert lb.min() >= -0.01, f"negative class labels or coordinate {lb[lb < -0.01]}"
+                assert (lb[:, 0] % 1 == 0).all(), f"non-integer class labels {lb[:, 0][lb[:, 0] % 1 != 0]}"
+                max_cls = 0 if single_cls else lb[:, 0].max()
+                assert max_cls < num_cls, (
+                    f"Label class {int(max_cls)} exceeds dataset class count {num_cls}. "
+                    f"Possible class labels are 0-{num_cls - 1}"
+                )
+                kpts = None
+                if keypoint:
+                    kpts = np.asarray(kpt_rows, dtype=np.float32).reshape(nl, nkpt, ndim)
+                    kxy = kpts[..., :2]
+                    assert kxy.max() <= 1.01, f"non-normalized keypoints {kxy[kxy > 1.01]}"
+                    assert kxy.min() >= -0.01, f"negative keypoints {kxy[kxy < -0.01]}"
+                byte_keys = np.array(
+                    [
+                        lb[i].tobytes() + (kpts[i].tobytes() if keypoint else b"") + segments[i].tobytes()
+                        for i in range(nl)
+                    ],
+                    dtype=object,
+                )
+                _, idx = np.unique(byte_keys, return_index=True)
+                if len(idx) < nl:  # duplicate row check
+                    lb = lb[idx]
+                    segments = [segments[j] for j in idx]
+                    if keypoint:
+                        kpts = kpts[idx]
+                    msg = f"{prefix}{im_file}: {nl - len(idx)} duplicate labels removed"
+            else:
+                ne = 1  # label empty
+                kpts = np.zeros((0, nkpt, ndim), dtype=np.float32) if keypoint else None
+        else:
+            nm = 1  # label missing
+            kpts = np.zeros((0, nkpt, ndim), dtype=np.float32) if keypoint else None
+
+        if keypoint:
+            keypoints = kpts
+            if ndim == 2:
+                kpt_mask = np.where((keypoints[..., 0] < 0) | (keypoints[..., 1] < 0), 0.0, 1.0).astype(np.float32)
+                keypoints = np.concatenate([keypoints, kpt_mask[..., None]], axis=-1)  # (nl, nkpt, 3)
+        return im_file, lb, shape, segments, keypoints, nm, nf, ne, nc, msg
+    except Exception as e:
+        nc = 1  # corrupt image or label
+        msg = f"{prefix}{im_file}: ignoring corrupt image/label: {e}"
+        return [None, None, None, None, None, nm, nf, ne, nc, msg]
+
+
 def visualize_image_annotations(image_path: str, txt_path: str, label_map: dict[int, str]):
     """Visualize YOLO detection annotations (bounding boxes and class labels) on an image.
 

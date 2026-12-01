@@ -50,6 +50,7 @@ from .utils import (
     verify_image,
     verify_image_depth,
     verify_image_label,
+    verify_image_label_seg_pos,
     verify_image_mask,
 )
 
@@ -105,8 +106,8 @@ class YOLODataset(BaseDataset):
         Raises:
             ValueError: If task is 'pose' and data['kpt_shape'] is missing or invalid.
         """
-        self.use_segments = task == "segment"
-        self.use_keypoints = task == "pose"
+        self.use_segments = task in {"segment", "pose_segment"}
+        self.use_keypoints = task in {"pose", "pose_segment"}
         self.use_obb = task == "obb"
         self.data = data
         nkpt, ndim = self.data.get("kpt_shape", (0, 0))
@@ -167,10 +168,19 @@ class YOLODataset(BaseDataset):
     def get_label_files(self) -> list[str]:
         """Return the companion label files for the dataset's images, storing them on the instance.
 
+        An optional `label_root` in the data YAML decouples labels from the image tree: labels are resolved as
+        `<path>/<label_root>/<split>/<image stem>.txt`, where `<split>` is the image directory name. This supports
+        datasets whose images and labels live under different roots.
+
         Returns:
             (list[str]): List of label file paths.
         """
         self.label_files = img2label_paths(self.im_files)
+        if label_root := self.data.get("label_root"):
+            root = Path(label_root)
+            if not root.is_absolute():
+                root = Path(self.data["path"]) / root
+            self.label_files = [str(root / Path(im).parent.name / f"{Path(im).stem}.txt") for im in self.im_files]
         return self.label_files
 
     def get_cache_hash(self) -> str:
@@ -181,7 +191,7 @@ class YOLODataset(BaseDataset):
         """
         # add_polygon_background() class is not a label class, so segment and semantic share one cache
         nc = self.data.get("bg_class_idx") or len(self.data["names"])
-        scan_args = (self.use_keypoints, nc, self.data.get("kpt_shape"), self.single_cls)
+        scan_args = (self.use_segments, self.use_keypoints, nc, self.data.get("kpt_shape"), self.single_cls)
         return get_hash(self.label_files + self.im_files + [str(scan_args)])
 
     def scan_summary(self, nf: int, nm: int, ne: int, nc: int) -> str:
@@ -205,7 +215,8 @@ class YOLODataset(BaseDataset):
             (tuple): (verify function, zipped argument iterable) for ThreadPool.imap.
         """
         nkpt, ndim = self.data.get("kpt_shape", (0, 0))
-        return verify_image_label, zip(
+        verify_func = verify_image_label_seg_pos if (self.use_segments and self.use_keypoints) else verify_image_label
+        return verify_func, zip(
             self.im_files,
             self.label_files,
             repeat(self.prefix),

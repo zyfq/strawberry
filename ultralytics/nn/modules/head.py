@@ -26,6 +26,7 @@ __all__ = (
     "Depth",
     "Detect",
     "Pose",
+    "PoseSegment",
     "RTDETRDecoder",
     "Segment",
     "SemanticSegment",
@@ -658,6 +659,155 @@ class Pose(Detect):
             y[:, 0::ndim] = (y[:, 0::ndim] * 2.0 + (self.anchors[0] - 0.5)) * self.strides
             y[:, 1::ndim] = (y[:, 1::ndim] * 2.0 + (self.anchors[1] - 0.5)) * self.strides
             return y
+
+
+class PoseSegment(Detect):
+    """YOLO PoseSegment head for joint detection, instance segmentation, and keypoint estimation.
+
+    Extends Detect with a mask-prototype branch (as in Segment) and a keypoint branch (as in Pose). All three tasks
+    share the same anchor assignment, so box, mask, and keypoint losses are computed on one set of positive samples.
+
+    Attributes:
+        nm (int): Number of mask coefficients.
+        npr (int): Number of mask prototypes.
+        kpt_shape (tuple): Number of keypoints and dimensions (2 for x,y or 3 for x,y,visible).
+        nk (int): Total number of keypoint values.
+        proto (Proto): Prototype generation module.
+        cv4_seg (nn.ModuleList): Convolution layers for mask coefficients.
+        cv4_pose (nn.ModuleList): Convolution layers for keypoints.
+
+    Methods:
+        forward: Return predictions with mask coefficients, prototypes, and keypoints attached.
+        forward_head: Concatenate detection, mask coefficient, and keypoint head outputs.
+        kpts_decode: Decode keypoints from predictions.
+
+    Examples:
+        Create a joint head for 2 classes and 2 keypoints
+        >>> head = PoseSegment(nc=2, nm=32, npr=256, kpt_shape=(2, 3), ch=(256, 512, 1024))
+        >>> x = [torch.randn(1, 256, 80, 80), torch.randn(1, 512, 40, 40), torch.randn(1, 1024, 20, 20)]
+        >>> outputs = head(x)
+    """
+
+    def __init__(
+        self,
+        nc: int = 80,
+        nm: int = 32,
+        npr: int = 256,
+        kpt_shape: tuple = (17, 3),
+        reg_max: int = 16,
+        end2end: bool = False,
+        ch: list[int] | tuple[int, ...] = (),
+    ):
+        """Initialize the YOLO PoseSegment head.
+
+        Args:
+            nc (int): Number of classes.
+            nm (int): Number of mask coefficients.
+            npr (int): Number of mask prototypes.
+            kpt_shape (tuple): Number of keypoints, number of dims (2 for x,y or 3 for x,y,visible).
+            reg_max (int): Maximum number of DFL channels.
+            end2end (bool): Whether to use end-to-end NMS-free detection.
+            ch (list[int] | tuple[int, ...]): Channel sizes from backbone feature maps.
+        """
+        super().__init__(nc, reg_max, end2end, ch)
+        self.nm = nm  # number of mask coefficients
+        self.npr = npr  # number of mask prototypes
+        self.kpt_shape = kpt_shape  # number of keypoints, number of dims (2 for x,y or 3 for x,y,visible)
+        self.nk = kpt_shape[0] * kpt_shape[1]  # number of keypoint values
+
+        self.proto = Proto(ch[0], self.npr, self.nm)  # mask prototypes
+
+        c4 = max(ch[0] // 4, self.nm)
+        self.cv4_seg = nn.ModuleList(
+            nn.Sequential(Conv(x, c4, 3), Conv(c4, c4, 3), nn.Conv2d(c4, self.nm, 1)) for x in ch
+        )
+        c4k = max(ch[0] // 4, self.nk)
+        self.cv4_pose = nn.ModuleList(
+            nn.Sequential(Conv(x, c4k, 3), Conv(c4k, c4k, 3), nn.Conv2d(c4k, self.nk, 1)) for x in ch
+        )
+        if end2end:
+            self.one2one_cv4_seg = copy.deepcopy(self.cv4_seg)
+            self.one2one_cv4_pose = copy.deepcopy(self.cv4_pose)
+
+    @property
+    def one2many(self):
+        """Return the one-to-many head components, here for backward compatibility."""
+        return {"box_head": self.cv2, "cls_head": self.cv3, "mask_head": self.cv4_seg, "pose_head": self.cv4_pose}
+
+    @property
+    def one2one(self):
+        """Return the one-to-one head components."""
+        return {
+            "box_head": self.one2one_cv2,
+            "cls_head": self.one2one_cv3,
+            "mask_head": self.one2one_cv4_seg,
+            "pose_head": self.one2one_cv4_pose,
+        }
+
+    def forward(self, x: list[torch.Tensor]) -> tuple | dict[str, torch.Tensor]:
+        """Return predictions with mask prototypes attached.
+
+        Returns raw predictions with prototypes in training, `(outputs, proto)` in export mode, and
+        `((outputs, proto), raw predictions)` otherwise.
+        """
+        outputs = super().forward(x)
+        preds = outputs[1] if isinstance(outputs, tuple) else outputs
+        proto = self.proto(x[0])  # mask protos
+        if isinstance(preds, dict):  # training and validating during training
+            if "one2one" in preds:
+                preds["one2many"]["proto"] = proto
+                preds["one2one"]["proto"] = proto.detach()
+            else:
+                preds["proto"] = proto
+        if self.training:
+            return preds
+        return (outputs, proto) if self.export else ((outputs[0], proto), preds)
+
+    def forward_head(
+        self,
+        x: list[torch.Tensor],
+        box_head: torch.nn.Module | None = None,
+        cls_head: torch.nn.Module | None = None,
+        mask_head: torch.nn.Module | None = None,
+        pose_head: torch.nn.Module | None = None,
+    ) -> dict[str, torch.Tensor]:
+        """Concatenate and return predicted boxes, class scores, mask coefficients, and keypoints."""
+        preds = super().forward_head(x, box_head, cls_head)
+        if mask_head is not None:
+            bs = x[0].shape[0]  # batch size
+            preds["mask_coefficient"] = torch.cat([mask_head[i](x[i]).view(bs, self.nm, -1) for i in range(self.nl)], 2)
+        if pose_head is not None:
+            bs = x[0].shape[0]  # batch size
+            preds["kpts"] = torch.cat([pose_head[i](x[i]).view(bs, self.nk, -1) for i in range(self.nl)], 2)
+        return preds
+
+    def _inference(self, x: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Decode predicted boxes and scores, concatenated with mask coefficients and keypoints."""
+        preds = super()._inference(x)
+        return torch.cat([preds, x["mask_coefficient"], self.kpts_decode(x["kpts"])], dim=1)
+
+    def kpts_decode(self, kpts: torch.Tensor) -> torch.Tensor:
+        """Decode keypoints from predictions."""
+        ndim = self.kpt_shape[1]
+        bs = kpts.shape[0]
+        if self.export:
+            y = kpts.view(bs, *self.kpt_shape, -1)
+            a = (y[:, :, :2] * 2.0 + (self.anchors - 0.5)) * self.strides
+            if ndim == 3:
+                a = torch.cat((a, y[:, :, 2:3].sigmoid()), 2)
+            return a.view(bs, self.nk, -1)
+        y = kpts.clone()
+        if ndim == 3:
+            y[:, 2::ndim] = y[:, 2::ndim].sigmoid()
+        y[:, 0::ndim] = (y[:, 0::ndim] * 2.0 + (self.anchors[0] - 0.5)) * self.strides
+        y[:, 1::ndim] = (y[:, 1::ndim] * 2.0 + (self.anchors[1] - 0.5)) * self.strides
+        return y
+
+    def fuse(self) -> None:
+        """Remove the unused detection branch and fuse prototypes for inference."""
+        super().fuse()
+        if hasattr(self.proto, "fuse"):
+            self.proto.fuse()
 
 
 class Pose26(Pose):

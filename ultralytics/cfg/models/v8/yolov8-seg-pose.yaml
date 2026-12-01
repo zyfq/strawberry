@@ -1,0 +1,64 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# Ultralytics YOLOv8 seg-pose 联合模型（实例分割 + 关键点，P3/8 - P5/32 输出）
+# 草莓采摘任务：2 类（0=ripe 成熟，1=unripe 未熟），2 个关键点（0=fruit_top 果顶，1=picking_point 采摘点）
+#
+# 说明：PoseSegment 头/模型、"pose_segment" 任务（trainer/validator/predictor）以及
+#       v8PoseSegmentLoss 均已注册。训练前还需要 seg-pose 标签解析和可用的 images/ 目录。
+#
+# 配套数据集 YAML：
+#   nc: 2
+#   names: {0: ripe, 1: unripe}
+#   kpt_shape: [2, 3]
+#   flip_idx: [0, 1]   # 两个关键点都在果实中轴，水平翻转只改 x，语义不交换
+
+# 参数
+nc: 2 # 类别数（0=ripe，1=unripe）
+kpt_shape: [2, 3] # 关键点数量和维度（x, y, visibility）
+scales: # 模型复合缩放系数，例如 model=yolov8n-seg-pose.yaml 会使用该文件的 n 尺度
+  # [深度, 宽度, 最大通道数]
+  n: [0.33, 0.25, 1024]
+  s: [0.33, 0.50, 1024]
+  m: [0.67, 0.75, 768]
+  l: [1.00, 1.00, 512]
+  x: [1.00, 1.25, 512]
+
+# YOLOv8.0n 主干
+backbone:
+  # [来源, 重复次数, 模块, 参数]
+  - [-1, 1, Conv, [64, 3, 2]] # 0-P1/2
+  - [-1, 1, Conv, [128, 3, 2]] # 1-P2/4
+  - [-1, 3, C2f, [128, True]]
+  - [-1, 1, Conv, [256, 3, 2]] # 3-P3/8
+  - [-1, 6, C2f, [256, True]]
+  - [-1, 1, Conv, [512, 3, 2]] # 5-P4/16
+  - [-1, 6, C2f, [512, True]]
+  - [-1, 1, Conv, [1024, 3, 2]] # 7-P5/32
+  - [-1, 3, C2f, [1024, True]]
+  - [-1, 1, SPPF, [1024, 5]] # 9
+
+# YOLOv8.0n 头部
+head:
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 6], 1, Concat, [1]] # 拼接主干 P4
+  - [-1, 3, C2f, [512]] # 12
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 4], 1, Concat, [1]] # 拼接主干 P3
+  - [-1, 3, C2f, [256]] # 15 (P3/8-小目标)
+
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 12], 1, Concat, [1]] # 拼接头部 P4
+  - [-1, 3, C2f, [512]] # 18 (P4/16-中目标)
+
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [[-1, 9], 1, Concat, [1]] # 拼接头部 P5
+  - [-1, 3, C2f, [1024]] # 21 (P5/32-大目标)
+
+  # PoseSegment(P3, P4, P5)：检测 + 分割 + 姿态联合头
+  # 参数 = [[seg_nc, nm, npr], kpt_shape]
+  #   seg_nc    = 2    类别数
+  #   nm        = 32   掩码系数
+  #   npr       = 256  掩码原型（会按模型宽度缩放）
+  #   kpt_shape = [2, 3] -> fruit_top、picking_point (x, y, visibility)
+  - [[15, 18, 21], 1, PoseSegment, [[2, 32, 256], kpt_shape]]

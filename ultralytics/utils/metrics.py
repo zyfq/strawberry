@@ -1585,6 +1585,174 @@ class PoseMetrics(DetMetrics):
         return summary
 
 
+class PoseSegmentMetrics(SegmentMetrics):
+    """Calculate and aggregate detection, segmentation, and pose metrics over a given set of classes.
+
+    Attributes:
+        names (dict[int, str]): Dictionary of class names.
+        box (Metric): An instance of the Metric class for storing detection results.
+        seg (Metric): An instance of the Metric class to calculate mask segmentation metrics.
+        pose (Metric): An instance of the Metric class to calculate keypoint metrics.
+        speed (dict[str, float]): A dictionary for storing execution times of different parts of the detection process.
+        stats (dict[str, list]): A dictionary containing lists for true positives, confidence scores, predicted classes,
+            target classes, and target images.
+        nt_per_class (np.ndarray): Number of targets per class.
+        nt_per_image (np.ndarray): Number of images containing each class.
+
+    Methods:
+        process: Process the detection, segmentation, and pose metrics over the given set of predictions.
+        keys: Return a list of keys for accessing metrics.
+        mean_results: Return the mean metrics for box, mask, and pose results.
+        class_result: Return class-wise results for box, mask, and pose.
+        maps: Return mAP scores for box, mask, and pose.
+        fitness: Return the combined fitness score.
+        curves: Return a list of curves for accessing specific metrics curves.
+        curves_results: Return a list of computed performance metrics and statistics.
+        summary: Generate a summarized representation of per-class metrics as a list of dictionaries.
+    """
+
+    def __init__(self, names: dict[int, str] | None = None) -> None:
+        """Initialize a PoseSegmentMetrics instance with class names.
+
+        Args:
+            names (dict[int, str], optional): Dictionary of class names.
+        """
+        super().__init__(names)
+        self.pose = Metric()
+        self.stats["tp_p"] = []  # add additional stats for pose
+        # Deployment-oriented picking-point and stem-angle errors, filled by PoseSegmentValidator.get_stats()
+        self.pick_err_mean = 0.0  # mean picking-point pixel error
+        self.pick_err_median = 0.0  # median picking-point pixel error
+        self.pick_hit3 = 0.0  # fraction of picking points within 3 px
+        self.pick_hit5 = 0.0  # fraction of picking points within 5 px
+        self.angle_err_mean = 0.0  # mean stem-angle error in degrees
+        self.angle_hit10 = 0.0  # fraction of stem angles within 10 degrees
+        self.pick_pairs = 0  # matched instances used for pixel error
+        self.angle_pairs = 0  # matched instances used for angle error
+
+    def update_stats(self, stat: dict[str, Any]) -> None:
+        """Update statistics by appending new values to existing stat collections.
+
+        Args:
+            stat (dict[str, Any]): Dictionary containing new statistical values, including 'tp_m' and 'tp_p'.
+        """
+        super().update_stats(stat)  # update box and mask stats
+        self.pose.update_image_metrics(stat["tp_p"], stat["target_cls"], stat["pred_cls"], stat["im_name"])
+
+    def clear_image_metrics(self) -> None:
+        """Clear stored per-image metrics."""
+        super().clear_image_metrics()
+        self.pose.clear_image_metrics()
+
+    def process(self, save_dir: Path = Path("."), plot: bool = False, on_plot=None) -> dict[str, np.ndarray]:
+        """Process the detection, segmentation, and pose metrics.
+
+        Args:
+            save_dir (Path): Directory to save plots. Defaults to Path(".").
+            plot (bool): Whether to plot precision-recall curves. Defaults to False.
+            on_plot (callable, optional): Function to call after plots are generated. Defaults to None.
+
+        Returns:
+            (dict[str, np.ndarray]): Dictionary containing concatenated statistics arrays.
+        """
+        stats = super().process(save_dir, plot, on_plot=on_plot)  # process box and mask stats
+        results_pose = ap_per_class(
+            stats["tp_p"],
+            stats["conf"],
+            stats["pred_cls"],
+            stats["target_cls"],
+            plot=plot,
+            on_plot=on_plot,
+            save_dir=save_dir,
+            names=self.names,
+            prefix="Pose",
+        )[2:]
+        self.pose.nc = len(self.names)
+        self.pose.update(results_pose)
+        return stats
+
+    @property
+    def keys(self) -> list[str]:
+        """Return a list of evaluation metric keys."""
+        return [
+            *SegmentMetrics.keys.fget(self),
+            "metrics/precision(P)",
+            "metrics/recall(P)",
+            "metrics/mAP50(P)",
+            "metrics/mAP50-95(P)",
+        ]
+
+    @property
+    def results_dict(self) -> dict[str, float]:
+        """Return metrics plus deployment-oriented picking-point and stem-angle errors."""
+        return {
+            **super().results_dict,
+            "metrics/pick_err_mean(px)": self.pick_err_mean,
+            "metrics/pick_err_median(px)": self.pick_err_median,
+            "metrics/pick_hit3": self.pick_hit3,
+            "metrics/pick_hit5": self.pick_hit5,
+            "metrics/angle_err_mean(deg)": self.angle_err_mean,
+            "metrics/angle_hit10": self.angle_hit10,
+            "metrics/pick_pairs": self.pick_pairs,
+            "metrics/angle_pairs": self.angle_pairs,
+        }
+
+    def mean_results(self) -> list[float]:
+        """Return the mean results of box, mask, and pose."""
+        return SegmentMetrics.mean_results(self) + self.pose.mean_results()
+
+    def class_result(self, i: int) -> list[float]:
+        """Return the class-wise results for box, mask, and pose."""
+        return SegmentMetrics.class_result(self, i) + self.pose.class_result(i)
+
+    @property
+    def maps(self) -> np.ndarray:
+        """Return the mean average precision per class for box, mask, and pose."""
+        return SegmentMetrics.maps.fget(self) + self.pose.maps
+
+    @property
+    def fitness(self) -> float:
+        """Return the combined fitness score for box, mask, and pose."""
+        return SegmentMetrics.fitness.fget(self) + self.pose.fitness()
+
+    @property
+    def curves(self) -> list[str]:
+        """Return a list of curves for accessing specific metrics curves."""
+        return [
+            *SegmentMetrics.curves.fget(self),
+            "Precision-Recall(P)",
+            "F1-Confidence(P)",
+            "Precision-Confidence(P)",
+            "Recall-Confidence(P)",
+        ]
+
+    @property
+    def curves_results(self) -> list[list]:
+        """Return a list of computed performance metrics and statistics."""
+        return SegmentMetrics.curves_results.fget(self) + self.pose.curves_results
+
+    def summary(self, normalize: bool = True, decimals: int = 5) -> list[dict[str, Any]]:
+        """Generate a summarized representation of per-class box, mask, and pose metrics.
+
+        Args:
+            normalize (bool): For pose-segment metrics, everything is normalized by default [0-1].
+            decimals (int): Number of decimal places to round the metrics values to.
+
+        Returns:
+            (list[dict[str, Any]]): A list of dictionaries, each representing one class with corresponding metric
+                values.
+        """
+        per_class = {
+            "Pose-P": self.pose.p,
+            "Pose-R": self.pose.r,
+            "Pose-F1": self.pose.f1,
+        }
+        summary = SegmentMetrics.summary(self, normalize, decimals)  # box and mask summary
+        for i, s in enumerate(summary):
+            s.update({**{k: round(v[i], decimals) for k, v in per_class.items()}})
+        return summary
+
+
 class ClassifyMetrics(SimpleClass, DataExportMixin):
     """Class for computing classification metrics including top-1 and top-5 accuracy.
 
