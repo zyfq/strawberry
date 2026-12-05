@@ -1,0 +1,24 @@
+2e9a78a0110c60895c8c30d8d5097003  ultralytics/cfg/default.yaml
+a9486e1c76315807a67a3c02e30ea324  ultralytics/cfg/datasets/strawberry_segpose.yaml
+2af29d5f4363835a11fab28a01645b8d  ultralytics/data/augment.py
+414a655297c7c462ac04bd9e0d02cf66  ultralytics/models/yolo/pose_segment/train.py
+96cffa0b991da91cd39ca2da1bc25ebb  ultralytics/nn/modules/__init__.py
+2e6347a2c6d76f128eae9a45fd659883  ultralytics/nn/modules/block.py
+a0149e10c6d3882215018a90ece806d3  ultralytics/nn/modules/conv.py
+0c093c3fcd9de1bf941ac3becd6e026d  ultralytics/nn/modules/head.py
+f9888b810ddf4d6092a008002883c782  ultralytics/nn/tasks.py
+d0e42db8214729d293b92e304964e334  ultralytics/utils/loss.py
+b3639cb948f920612ee3ef257f5a2b9e  scripts/audit_kpts.py
+ea9bd14d60376592e47d1165ab4c4fda  scripts/crop_test.py
+e31595c56df840297cdecac580c8da32  scripts/diag_pick.py
+abb3a9b7f7ceb310e833db1677a44419  scripts/make_grip_labels.py
+861bc089d1f3ddf134d9dda67c03821d  scripts/make_junction_kpts.py
+29021d965494b2139eb5a70ecde58001  ultralytics/cfg/models/v8/yolov8-seg-pose-bifpn-msca-p2.yaml
+efabeee25a1c76d4290baa79ac62ac61  ultralytics/cfg/models/v8/yolov8-seg-pose-bifpn-msca.yaml
+d4a277c744753fea3ad272acb094cc62  ultralytics/cfg/models/v8/yolov8-seg-pose-bifpn.yaml
+633788bd1d932ced65720dfea4a934bb  ultralytics/cfg/models/v8/yolov8-seg-pose-msca.yaml
+df4e81fb840b9fcf69c296e63b1b9ad5  /root/autodl-tmp/strawberry_segpose/strawberry_segpose.yaml
+b3324e465c0d2a1e65daedb52bc658fa  /root/autodl-tmp/strawberry_segpose/strawberry_segpose_grip.yaml
+ac2427b1392a78e10a2f81758115c800  /root/autodl-tmp/strawberry_segpose/strawberry_segpose_w12.yaml
+
+[exit 0]

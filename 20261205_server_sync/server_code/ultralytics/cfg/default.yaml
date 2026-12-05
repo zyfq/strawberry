@@ -1,0 +1,141 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# YOLO 训练、验证、预测和导出的全局配置与超参数
+# 文档：https://docs.ultralytics.com/usage/cfg
+
+task: detect # (str) YOLO 任务，如 detect、segment、semantic、depth、classify、pose、obb、pose_segment
+mode: train # (str) YOLO 模式，如 train、val、predict、export、track、benchmark
+
+# 训练设置 -------------------------------------------------------------------------------------------------------------
+model: # (str, 可选) 模型文件路径，如 yolo26n.pt 或 yolo26n.yaml
+data: # (str, 可选) 数据集文件路径，或分类数据集目录/名称
+epochs: 100 # (int) 训练轮数
+time: # (float, 可选) 最长训练小时数；设置后覆盖 epochs
+patience: 100 # (int) 验证指标连续 N 轮不提升则早停
+batch: 16 # (int | float) 批大小：整数（如 16）、-1 自动批大小，或 (0.0,1.0) 的显存占比
+imgsz: 640 # (int | list) 训练/验证用整数（正方形）；预测/导出可用 [h,w]
+save: True # (bool) 保存训练 checkpoint 和预测结果
+save_period: -1 # (int) 每 N 轮保存一次 checkpoint；小于 1 关闭
+cache: False # (bool | str) 图片缓存到内存（True/'ram'）或磁盘（'disk'）加速读取；False 关闭
+device: # (int | str | list) 设备：0/[0,1] 为 CUDA，'npu:0' 昇腾，'xpu:0' Intel，'cpu'/'mps'，-1/[-1,-1] 自动选择
+workers: 8 # (int) 数据加载进程数（DDP 时每个 RANK 生效）
+project: # (str, 可选) 结果根目录名称
+name: # (str, 可选) 实验名称或导出硬件目标
+exist_ok: False # (bool) 为 True 时覆盖已存在的 project/name
+pretrained: True # (bool | str) 使用预训练权重（bool）或从指定路径加载权重（str）
+cls_remap: True # (bool) 跨数据集微调时，按类名匹配重映射预训练分类头
+optimizer: auto # (str) 优化器：SGD、MuSGD、Adam、Adamax、AdamW、NAdam、RAdam、RMSProp 或 auto
+verbose: True # (bool) 打印详细日志
+seed: 0 # (int) 随机种子，便于复现
+deterministic: True # (bool) 启用确定性算子；可复现但可能变慢
+single_cls: False # (bool) 把所有类别当成单一类别
+rect: False # (bool) 训练使用矩形批次；mode='val' 时验证使用矩形批处理
+cos_lr: False # (bool) 余弦学习率调度
+close_mosaic: 10 # (int) 最后 N 轮关闭 mosaic 增强（0 表示保持开启）
+resume: False # (bool) 从运行目录的 last checkpoint 恢复训练
+amp: True # (bool | str) 训练精度：True/'fp16'（AMP 检查）、'bf16' 或 False/'fp32'；AMP 用 FP16 做训练验证
+fraction: 1.0 # (float | int | list) 训练数据比例/数量或划分值；1=全部，大于 1 的整数=数量，测试 0=不使用
+profile: False # (bool) 训练时对 ONNX/TensorRT 速度做性能分析并记录
+freeze: # (int | list, 可选) 冻结前 N 层（int），或指定层索引/模块名列表（如 "23.cv2"）
+multi_scale: 0.0 # (float) 多尺度训练范围（imgsz 的比例）；尺寸会取 stride 的整数倍
+compile: False # (bool | str) 启用 torch.compile()（backend='inductor'）；True="default"，False=关闭，或 "default|reduce-overhead|max-autotune-no-cudagraphs"
+channels_last: # (bool, 可选) PyTorch 1.11+ 非 Windows CUDA 训练和受支持的 x86 CPU 推理会自动启用
+
+# 分割
+overlap_mask: True # (bool) 训练时把实例掩码合并成一张（仅分割任务）
+mask_ratio: 4 # (int) 训练掩码下采样倍数（仅分割任务），不影响预测掩码分辨率
+
+# 分类
+dropout: 0.0 # (float) 分类头 dropout（仅分类任务）
+
+# 验证/测试设置 --------------------------------------------------------------------------------------------------------
+val: True # (bool) 训练过程中运行验证/测试
+split: val # (str) 评估所用数据集划分：'val'、'test' 或 'train'
+save_json: False # (bool) 保存 COCO JSON（检测/分割/姿态）、计算检测尺寸指标，或保存语义分割 PNG 掩码
+conf: # (float, 可选) 置信度阈值；默认 predict=0.25，val=0.001（obb 为 0.01）
+iou: 0.7 # (float) NMS 使用的 IoU 阈值
+max_det: 300 # (int) 每张图最多检测数
+quantize: # (int|str, 可选) 精度：predict/val 的 16/fp16 或 32/fp32/None 决定 pt/torchscript 计算精度（CPU 上为 FP32）；其他场景由产物/运行时决定，16 会取整 openvino 输入；导出还支持 8/int8 和 w8a8|w16a16|w8a16|w8a32；训练用 8/int8 做量化感知训练（QAT）；替代已弃用的 half/int8 参数
+dnn: False # (bool) 使用 OpenCV DNN 做 ONNX 推理
+plots: True # (bool) 训练/验证时保存图表和图片
+nms: # (bool, 可选) None：外部 NMS（默认）；True：导出时内嵌 NMS；False：若支持则使用无 NMS 头
+
+# 预测设置 -------------------------------------------------------------------------------------------------------------
+source: # (str, 可选) 图片/视频的路径、目录、URL 或流；如 'ultralytics/assets'，摄像头用 '0'
+vid_stride: 1 # (int) 视频源每隔 N 帧读取一次
+stream_buffer: False # (bool) True 缓存所有帧；False 只保留最新帧以降低延迟
+visualize: False # (bool) 保存类别激活热力图（预测）或可视化 TP/FP/FN（验证）
+augment: False # (bool) 预测时使用测试时增强（TTA）
+agnostic_nms: False # (bool) 类别无关 NMS
+classes: # (int | list[int], 可选) 只保留指定类别 id，如 0 或 [0,2,3]
+retina_masks: False # (bool) 使用高分辨率分割掩码（分割任务）
+embed: # (list[int], 可选) 返回指定层索引的特征嵌入
+
+# 可视化设置 -----------------------------------------------------------------------------------------------------------
+show: False # (bool) 在窗口显示图片/视频（环境支持时）
+save_frames: False # (bool) 保存视频预测的单帧图片
+save_txt: False # (bool) 保存 .txt 结果（xywh 格式）
+save_conf: False # (bool) 保存结果时附带置信度
+save_crop: False # (bool) 保存预测目标裁剪图
+show_labels: True # (bool) 在图上绘制类别名，如 'person'
+show_conf: True # (bool) 在图上绘制置信度，如 '0.99'
+show_boxes: True # (bool) 在图上绘制检测框
+line_width: # (int, 可选) 框线宽；不设置时按图像尺寸自动缩放
+
+# 导出设置 -------------------------------------------------------------------------------------------------------------
+format: torchscript # (str) 目标格式，如 torchscript|onnx|openvino|engine|coreml|coreai|saved_model|pb|edgetpu|litert|paddle|mnn|ncnn|imx|rknn|executorch|axelera|deepx|qnn|hailo|ascend|xilinx
+optimize: False # (bool) 仅 DEEPX；更激进的编译器优化（编译更慢、推理更快）
+dynamic: False # (bool) torchscript、onnx、openvino、engine、coreml、mnn 使用动态形状；支持可变输入尺寸
+simplify: True # (bool) 受支持的 ONNX 类导出使用；简化中间 ONNX 计算图
+opset: # (int, 可选) 受支持的 ONNX 类导出使用；中间 ONNX opset 版本
+workspace: # (float, 可选) 仅 engine（TensorRT）；工作区大小（GiB），如 4
+
+# 超参数 ---------------------------------------------------------------------------------------------------------------
+lr0: 0.01 # (float) 初始学习率（SGD=1e-2，Adam/AdamW=1e-3）
+lrf: 0.01 # (float) 最终学习率比例；最终 LR = lr0 * lrf
+momentum: 0.937 # (float) SGD 动量或 Adam beta1
+weight_decay: 0.0005 # (float) 权重衰减（L2 正则）
+warmup_epochs: 3.0 # (float) 热身轮数（可带小数）
+warmup_momentum: 0.8 # (float) 热身阶段初始动量
+warmup_bias_lr: 0.1 # (float) 热身阶段偏置学习率
+distill_model: # (str, 可选) 知识蒸馏教师模型路径
+dis: 6.0 # (float) 蒸馏损失权重
+box: 7.5 # (float) 检测框损失增益
+cls: 0.5 # (float) 分类损失增益
+cls_pw: 0.0 # (float) 类别权重幂次，用于类别不均衡（0.0=关闭，1.0=完全按逆频率）
+dfl: 1.5 # (float) 框距离损失增益（reg_max>1 时用 DFL，无 DFL 的 YOLO26 用 L1）
+seg: 7.5 # (float) 实例分割损失增益（分割任务）
+pose: 12.0 # (float) 姿态损失增益（姿态任务）
+kobj: 1.0 # (float) 关键点目标性损失增益（姿态任务）
+pose_crop: 0.0 # (float) 果实中心裁剪放大概率（0=关闭；仅 pose/pose_segment 任务生效）
+pose_crop_zoom: 3.0 # (float) 裁剪窗口相对果实框的最大倍数（1.5~3.0，越大果实放大越多）
+rle: 1.0 # (float) RLE 损失增益（姿态任务）
+angle: 1.0 # (float) 旋转角损失增益（obb 任务）
+dlog: 1.0 # (float) 深度对数（SILog）损失增益（深度任务）
+dgrad: 0.5 # (float) 深度梯度损失增益（深度任务）
+dlam: 1.0 # (float) 深度 SILog 方差权重：1.0=尺度不变，0.0=对数 RMSE（深度任务）
+nbs: 64 # (int) 损失归一化用的名义批大小
+hsv_h: 0.015 # (float) HSV 色调增强幅度
+hsv_s: 0.7 # (float) HSV 饱和度增强幅度
+hsv_v: 0.4 # (float) HSV 明度增强幅度
+degrees: 0.0 # (float) 旋转角度范围（+/-）
+translate: 0.1 # (float) 平移比例（+/-）
+scale: 0.5 # (float | tuple) 缩放幅度（+/-）；浮点数或显式 (min, max) 元组
+shear: 0.0 # (float) 错切角度（+/-）
+perspective: 0.0 # (float) 透视变换比例（常用 0–0.001）
+flipud: 0.0 # (float) 上下翻转概率
+fliplr: 0.5 # (float) 左右翻转概率
+bgr: 0.0 # (float) RGB↔BGR 通道交换概率
+mosaic: 1.0 # (float) mosaic 增强概率
+mixup: 0.0 # (float) MixUp 增强概率
+cutmix: 0.0 # (float) CutMix 增强概率
+copy_paste: 0.0 # (float) 分割/语义/obb 的 copy-paste 比例（按可复制目标计）
+copy_paste_mode: flip # (str) 分割/语义/obb 的 copy-paste 策略：flip 或 mixup
+auto_augment: randaugment # (str) 分类自动增强策略：randaugment、autoaugment、augmix
+erasing: 0.4 # (float) 分类随机擦除概率（0.0–1.0）
+
+# 自定义 config.yaml ---------------------------------------------------------------------------------------------------
+cfg: # (str, 可选) 用于覆盖默认值的 config.yaml 路径
+
+# 跟踪器设置 -----------------------------------------------------------------------------------------------------------
+tracker: tracktrack.yaml # (str) 跟踪器配置：botsort.yaml、bytetrack.yaml、ocsort.yaml、deepocsort.yaml、fasttrack.yaml、tracktrack.yaml

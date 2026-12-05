@@ -1,0 +1,6 @@
+tag=smoke images=5 gt=28 matched=23 fn=5 fp=140
+box IoU mean/med 0.723/0.726
+mask IoU mean/med 0.868/0.912
+kp0 err 11.5px
+kp1 err 16.9px hit5=6.7%
+kp1 along abs 11.3px perp 9.8px

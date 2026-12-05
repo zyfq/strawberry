@@ -1,0 +1,6 @@
+tag=baseline_test images=199 gt=1127 matched=1025 fn=102 fp=7077
+box IoU mean/med 0.761/0.765
+mask IoU mean/med 0.887/0.938
+kp0 err 12.3px
+kp1 err 16.0px hit5=10.3%
+kp1 along abs 11.7px perp 8.5px

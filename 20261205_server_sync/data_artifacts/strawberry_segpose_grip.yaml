@@ -1,0 +1,16 @@
+# 采摘点改为"确定性抓取点"：grip = kp0 + alpha * unit(kp1-kp0)，alpha = clip(0.3*框长边, 12, 60)px
+# 标签由 scripts/make_grip_labels.py 生成，图像沿用 images/，通过 label_root 切换
+path: /root/autodl-tmp/strawberry_segpose
+label_root: labels_grip
+train: images/train
+val: images/val
+test: images/test
+nc: 2
+names:
+  0: ripe
+  1: unripe
+kpt_oks_sigmas: [0.05, 0.025]
+kpt_shape: [2, 3]
+flip_idx: [0, 1]
+pick_kpt_idx: 1
+deploy_iou: 0.5
