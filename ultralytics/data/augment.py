@@ -2828,6 +2828,84 @@ class RandomLoadText(BaseTransform):
         return labels
 
 
+class FruitCrop(RandomPerspective):
+    """Fruit-centred zoom crop used to give keypoints more pixels.
+
+    Picks one annotated instance (preferably one with a visible keypoint), cuts a square window around it with random
+    jitter, and rescales that window to ``size``. Runs *after* ``RandomPerspective``, so instances are already in pixel
+    ``xyxy`` coordinates and the image is already ``size``-shaped.
+
+    Enabled by ``pose_crop > 0`` (per-sample probability); ``pose_crop_zoom`` sets the window size relative to the
+    instance (e.g. 2.5 -> the fruit fills ~40% of the output image, ~2.5x more pixels than the plain pipeline).
+    """
+
+    def __init__(
+        self,
+        p: float = 0.0,
+        zoom: float = 3.0,
+        jitter: float = 0.15,
+        size: tuple[int, int] | None = None,
+    ):
+        """Initialize FruitCrop.
+
+        Args:
+            p (float): Probability of applying the crop to a sample.
+            zoom (float): Maximum window size as a multiple of the instance box side; the window is drawn from
+                [1.5, zoom] so the fruit stays whole and the stem/picking point is usually inside.
+            jitter (float): Centre jitter as a fraction of the window side.
+            size (tuple[int, int], optional): Output size (width, height).
+        """
+        super().__init__(degrees=0.0, translate=0.0, scale=1.0, shear=0.0, perspective=0.0, size=size)
+        self.p = p
+        self.zoom = max(float(zoom), 1.0)
+        self.jitter = jitter
+
+    def __call__(self, labels: dict[str, Any]) -> dict[str, Any]:
+        """Crop and zoom around one random instance.
+
+        Args:
+            labels (dict[str, Any]): Label dict with 'img', 'instances' (pixel xyxy) and 'cls'.
+
+        Returns:
+            (dict[str, Any]): Labels with the cropped image and transformed instances.
+        """
+        if self.p <= 0.0 or np.random.random() > self.p:
+            return labels
+        instances = labels.get("instances")
+        if instances is None or len(instances.bboxes) == 0:
+            return labels
+
+        img = labels["img"]
+        h, w = img.shape[:2]
+        size = self.size or (w, h)
+        boxes = instances.bboxes  # (n, 4) xyxy in pixels
+        idx = np.arange(len(boxes))
+        if instances.keypoints is not None and len(instances.keypoints):  # prefer fruits with a visible keypoint
+            visible = (instances.keypoints[..., 2] > 0).any(axis=1)
+            if visible.any():
+                idx = idx[visible]
+        x1, y1, x2, y2 = boxes[int(np.random.choice(idx))]
+
+        side = max(x2 - x1, y2 - y1) * np.random.uniform(1.5, self.zoom)
+        side = float(np.clip(side, 0.02 * max(h, w), max(h, w)))
+        cx = (x1 + x2) / 2 + np.random.uniform(-self.jitter, self.jitter) * side
+        cy = (y1 + y2) / 2 + np.random.uniform(-self.jitter, self.jitter) * side
+        x1, y1 = cx - side / 2, cy - side / 2
+
+        s = float(size[0]) / side
+        M = np.array([[s, 0, -s * x1], [0, s, -s * y1], [0, 0, 1]], dtype=np.float32)
+        params = {"M": M, "scale": s, "orig_shape": (h, w), "size": size}
+        labels = self.apply_image(labels, params)
+        labels = self.apply_instances(labels, params)
+        labels["ori_shape"] = labels["img"].shape[:2]
+        kpts = labels["instances"].keypoints
+        if kpts is not None and len(kpts):  # a keypoint cropped out of frame must not be supervised
+            hh, ww = labels["img"].shape[:2]
+            outside = (kpts[..., 0] < 0) | (kpts[..., 0] >= ww) | (kpts[..., 1] < 0) | (kpts[..., 1] >= hh)
+            kpts[..., 2] = np.where(outside, 0, kpts[..., 2])
+        return labels
+
+
 def v8_transforms(dataset, imgsz: int, hyp: IterableSimpleNamespace) -> Compose:
     """Apply a series of image transformations for training.
 
@@ -2879,6 +2957,11 @@ def v8_transforms(dataset, imgsz: int, hyp: IterableSimpleNamespace) -> Compose:
     )
 
     pre_transform = Compose([mosaic, affine])
+    if getattr(dataset, "use_keypoints", False) and getattr(hyp, "pose_crop", 0.0) > 0:
+        # fruit-centred zoom crop: adds keypoint precision without changing the inference pipeline
+        pre_transform.append(
+            FruitCrop(p=hyp.pose_crop, zoom=getattr(hyp, "pose_crop_zoom", 3.0), size=(imgsz, imgsz))
+        )
     if hyp.copy_paste_mode == "flip":
         pre_transform.insert(1, CopyPaste(dataset, p=hyp.copy_paste, mode=hyp.copy_paste_mode))
     else:

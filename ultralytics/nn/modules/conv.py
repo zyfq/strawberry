@@ -22,6 +22,7 @@ __all__ = (
     "GhostConv",
     "Index",
     "LightConv",
+    "MSCA",
     "RepConv",
     "SpatialAttention",
 )
@@ -588,6 +589,38 @@ class SpatialAttention(nn.Module):
         """
         return x * self.act(self.cv1(torch.cat([torch.mean(x, 1, keepdim=True), torch.max(x, 1, keepdim=True)[0]], 1)))
 
+
+class MSCA(nn.Module):
+    """Multi-Scale Channel Attention (MSCA).
+
+    Aggregates channel descriptors with depthwise convolutions at four kernel sizes (1/3/5/7), then applies a
+    squeeze-and-excitation style gate. Channel count is preserved so the module can be inserted at any pyramid level.
+
+    Args:
+        c1 (int): Input channels.
+        c2 (int, optional): Output channels. Defaults to ``c1``.
+        reduction (int): Channel reduction ratio of the gate. Defaults to 16.
+    """
+
+    def __init__(self, c1, c2=None, reduction=16):
+        """Initialize MSCA."""
+        super().__init__()
+        c2 = c2 or c1
+        self.conv = Conv(c1, c2, 1) if c1 != c2 else nn.Identity()
+        hidden = max(c2 // reduction, 8)
+        self.branches = nn.ModuleList(
+            nn.Conv2d(c2, c2, k, padding=k // 2, groups=c2, bias=False) for k in (1, 3, 5, 7)
+        )
+        self.fc1 = nn.Linear(4 * c2, hidden)  # Linear 权重是 2D，避免 channels_last 下 1x1 卷积的 fused 格式冲突
+        self.fc2 = nn.Linear(hidden, c2)
+
+    def forward(self, x):
+        """Apply multi-scale channel attention."""
+        x = self.conv(x)
+        y = torch.cat([branch(x) for branch in self.branches], 1)
+        y = torch.nn.functional.adaptive_avg_pool2d(y, 1).flatten(1)
+        y = self.fc2(torch.nn.functional.silu(self.fc1(y)))
+        return x * y.sigmoid().unsqueeze(-1).unsqueeze(-1)
 
 class CBAM(nn.Module):
     """Convolutional Block Attention Module.

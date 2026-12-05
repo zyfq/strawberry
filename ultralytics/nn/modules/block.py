@@ -31,6 +31,7 @@ __all__ = (
     "ADown",
     "Attention",
     "BNContrastiveHead",
+    "BiFPN",
     "Bottleneck",
     "BottleneckCSP",
     "C2f",
@@ -2113,3 +2114,41 @@ class RealNVP(nn.Module):
         z, log_det = self.backward_p(x)
         # Closed-form log N(z; 0, I) in 2-D; fp32 keeps z**2 from overflowing under AMP.
         return -0.5 * (z.float() ** 2).sum(-1) - math.log(2 * math.pi) + log_det
+
+class BiFPN(nn.Module):
+    """BiFPN weighted feature fusion.
+
+    Projects every input level to a common channel count with 1x1 convolutions, aligns spatial sizes, and fuses
+    them with fast-normalized learnable per-channel weights::
+
+        out = sum_i (w_i / (sum_j w_j + eps)) * F_i
+
+    The YAML signature mirrors ``Concat`` so it can replace a Concat row one-for-one::
+
+        - [[-1, 6], 1, BiFPN, [512]]
+
+    Args:
+        ch (list[int]): Input channels of each branch.
+        c2 (int): Output channels (normally the following C2f input width).
+        eps (float): Numerical stability term for weight normalization.
+    """
+
+    def __init__(self, ch, c2, eps=1e-4):
+        """Initialize BiFPN fusion."""
+        super().__init__()
+        self.eps = eps
+        self.cv = nn.ModuleList(Conv(c, c2, 1) if c != c2 else nn.Identity() for c in ch)
+        self.w = nn.Parameter(torch.ones(len(ch), c2))  # 2D：避免 channels_last 下 4D 尾维 1x1 的 fused AdamW 格式冲突
+
+    def forward(self, x):
+        """Fuse a list of feature maps with learned weights."""
+        size = x[0].shape[2:]
+        feats = []
+        for xi, cv in zip(x, self.cv):
+            if xi.shape[2:] != size:
+                xi = F.interpolate(xi, size=size, mode="nearest")
+            feats.append(cv(xi))
+        w = torch.relu(self.w.view(self.w.shape[0], self.w.shape[1], 1, 1))
+        w = w / (w.sum(0, keepdim=True) + self.eps)
+        return sum(wi * fi for wi, fi in zip(w, feats))
+

@@ -77,6 +77,7 @@ class PoseSegmentTrainer(yolo.detect.DetectionTrainer):
         super().set_model_attributes()
         self.model.kpt_shape = self.data["kpt_shape"]
         self.model.kpt_oks_sigmas = self.data.get("kpt_oks_sigmas")
+        self.model.kpt_weights = self.data.get("kpt_weights")  # 可选：按关键点加权，如 [1.0, 2.0] 侧重采摘点
         kpt_names = self.data.get("kpt_names")
         if not kpt_names:
             names = list(map(str, range(self.model.kpt_shape[0])))

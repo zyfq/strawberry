@@ -6,7 +6,7 @@
 # 用法示例：yolo train task=pose_segment model=yolov8n-seg-pose.yaml data=strawberry_segpose.yaml
 
 # 数据集根目录（本地绝对路径；上传云端请用便携版 YAML，不要带 path）
-path: D:/workspace/strawberry/data/strawberry_segpose
+path: autodl-tmp/strawberry_segpose/
 train: images/train # 训练图片（相对 path）
 val: images/val # 验证图片（相对 path）
 test: images/test # 测试图片（可选）

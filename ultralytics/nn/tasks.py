@@ -33,6 +33,7 @@ from ultralytics.nn.modules import (
     A2C2f,
     AConv,
     ADown,
+    BiFPN,
     Bottleneck,
     BottleneckCSP,
     C2f,
@@ -61,6 +62,7 @@ from ultralytics.nn.modules import (
     ImagePoolingAttn,
     Index,
     LRPCHead,
+    MSCA,
     Pose,
     Pose26,
     PoseSegment,
@@ -2260,6 +2262,12 @@ def parse_model(d, ch, verbose=True):
             args = [ch[f]]
         elif m is Concat:
             c2 = sum(ch[x] for x in f)
+        elif m is BiFPN:  # weighted multi-level fusion, c2 = fusion width
+            c2 = make_divisible(min(args[0], max_channels) * width, 8)
+            args = [[ch[x] for x in f], c2]
+        elif m is MSCA:  # channel-preserving attention
+            c2 = ch[f]
+            args = [c2]
         elif m in frozenset(
             {
                 Detect,

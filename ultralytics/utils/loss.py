@@ -328,10 +328,12 @@ class BCEDiceLoss(nn.Module):
 class KeypointLoss(nn.Module):
     """Criterion class for computing keypoint losses."""
 
-    def __init__(self, sigmas: torch.Tensor) -> None:
-        """Initialize the KeypointLoss class with keypoint sigmas."""
+    def __init__(self, sigmas: torch.Tensor, weights: torch.Tensor | None = None) -> None:
+        """Initialize the KeypointLoss class with keypoint sigmas and optional per-keypoint weights."""
         super().__init__()
         self.sigmas = sigmas
+        # optional per-keypoint weights (None = uniform), e.g. [1.0, 2.0] to stress the picking point
+        self.register_buffer("kpt_weights", weights if weights is not None else torch.ones_like(sigmas))
 
     def forward(
         self, pred_kpts: torch.Tensor, gt_kpts: torch.Tensor, kpt_mask: torch.Tensor, area: torch.Tensor
@@ -341,7 +343,9 @@ class KeypointLoss(nn.Module):
         kpt_loss_factor = kpt_mask.shape[1] / (torch.sum(kpt_mask != 0, dim=1) + 1e-9)
         # e = d / (2 * (area * self.sigmas) ** 2 + 1e-9)  # from formula
         e = d / ((2 * self.sigmas).pow(2) * (area + 1e-9) * 2)  # from cocoeval
-        return (kpt_loss_factor.view(-1, 1) * ((1 - torch.exp(-e)) * kpt_mask)).mean()
+        w = self.kpt_weights.view(1, -1)  # per-keypoint weight, normalised so uniform weights are a no-op
+        w = w / w.mean()
+        return (kpt_loss_factor.view(-1, 1) * ((1 - torch.exp(-e)) * kpt_mask) * w).mean()
 
 
 class v8DetectionLoss:
@@ -857,7 +861,9 @@ class v8PoseSegmentLoss(v8DetectionLoss):
         self.bce_pose = nn.BCEWithLogitsLoss()
         is_pose = self.kpt_shape == [17, 3]
         nkpt = self.kpt_shape[0]  # number of keypoints
-        sigmas = getattr(model, "kpt_oks_sigmas", None)
+        # 训练端固定用默认 sigma (1/nkpt)；数据集的 kpt_oks_sigmas 只影响 val 的 OKS 指标。
+        # 若直接用数据集里的极小 sigma，KeypointLoss 的 (1-exp(-e)) 会饱和，关键点梯度消失。
+        sigmas = None
         if sigmas is None:
             sigmas = (
                 torch.from_numpy(OKS_SIGMA).to(self.device) if is_pose else torch.ones(nkpt, device=self.device) / nkpt
@@ -866,7 +872,13 @@ class v8PoseSegmentLoss(v8DetectionLoss):
             sigmas = torch.as_tensor(sigmas, device=self.device, dtype=torch.float32).flatten()
             if len(sigmas) != nkpt or not torch.all(sigmas > 0):
                 raise ValueError(f"'kpt_oks_sigmas' must be {nkpt} positive values, got {sigmas.tolist()}")
-        self.keypoint_loss = KeypointLoss(sigmas=sigmas)
+        # 可选：按关键点加权（数据集 yaml 的 kpt_weights，如 [1.0, 2.0] 侧重采摘点），不写则均权
+        kpt_weights = getattr(model, "kpt_weights", None)
+        if kpt_weights is not None:
+            kpt_weights = torch.as_tensor(kpt_weights, device=self.device, dtype=torch.float32).flatten()
+            if len(kpt_weights) != nkpt or not torch.all(kpt_weights >= 0):
+                raise ValueError(f"'kpt_weights' must be {nkpt} non-negative values, got {kpt_weights.tolist()}")
+        self.keypoint_loss = KeypointLoss(sigmas=sigmas, weights=kpt_weights)
 
     def loss(
         self, preds: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]

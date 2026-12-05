@@ -107,6 +107,8 @@ dfl: 1.5 # (float) 框距离损失增益（reg_max>1 时用 DFL，无 DFL 的 YO
 seg: 7.5 # (float) 实例分割损失增益（分割任务）
 pose: 12.0 # (float) 姿态损失增益（姿态任务）
 kobj: 1.0 # (float) 关键点目标性损失增益（姿态任务）
+pose_crop: 0.0 # (float) 果实中心裁剪放大概率（0=关闭；仅 pose/pose_segment 任务生效）
+pose_crop_zoom: 3.0 # (float) 裁剪窗口相对果实框的最大倍数（1.5~3.0，越大果实放大越多）
 rle: 1.0 # (float) RLE 损失增益（姿态任务）
 angle: 1.0 # (float) 旋转角损失增益（obb 任务）
 dlog: 1.0 # (float) 深度对数（SILog）损失增益（深度任务）

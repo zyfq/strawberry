@@ -709,21 +709,25 @@ class PoseSegment(Detect):
             end2end (bool): Whether to use end-to-end NMS-free detection.
             ch (list[int] | tuple[int, ...]): Channel sizes from backbone feature maps.
         """
-        super().__init__(nc, reg_max, end2end, ch)
+        # Optional 4th input: a higher-resolution P2/4 feature that feeds ONLY the keypoint branch.
+        # Detection and segmentation keep the 3 usual levels, so anchors/strides/decoding stay unchanged.
+        ch_main = list(ch[1:]) if len(ch) == 4 else list(ch)
+        super().__init__(nc, reg_max, end2end, ch_main)
+        self.pose_p2 = Conv(ch[0], ch[1], 3, 2) if len(ch) == 4 else None
         self.nm = nm  # number of mask coefficients
         self.npr = npr  # number of mask prototypes
         self.kpt_shape = kpt_shape  # number of keypoints, number of dims (2 for x,y or 3 for x,y,visible)
         self.nk = kpt_shape[0] * kpt_shape[1]  # number of keypoint values
 
-        self.proto = Proto(ch[0], self.npr, self.nm)  # mask prototypes
+        self.proto = Proto(ch_main[0], self.npr, self.nm)  # mask prototypes
 
-        c4 = max(ch[0] // 4, self.nm)
+        c4 = max(ch_main[0] // 4, self.nm)
         self.cv4_seg = nn.ModuleList(
-            nn.Sequential(Conv(x, c4, 3), Conv(c4, c4, 3), nn.Conv2d(c4, self.nm, 1)) for x in ch
+            nn.Sequential(Conv(x, c4, 3), Conv(c4, c4, 3), nn.Conv2d(c4, self.nm, 1)) for x in ch_main
         )
-        c4k = max(ch[0] // 4, self.nk)
+        c4k = max(ch_main[0] // 4, self.nk)
         self.cv4_pose = nn.ModuleList(
-            nn.Sequential(Conv(x, c4k, 3), Conv(c4k, c4k, 3), nn.Conv2d(c4k, self.nk, 1)) for x in ch
+            nn.Sequential(Conv(x, c4k, 3), Conv(c4k, c4k, 3), nn.Conv2d(c4k, self.nk, 1)) for x in ch_main
         )
         if end2end:
             self.one2one_cv4_seg = copy.deepcopy(self.cv4_seg)
@@ -750,9 +754,11 @@ class PoseSegment(Detect):
         Returns raw predictions with prototypes in training, `(outputs, proto)` in export mode, and
         `((outputs, proto), raw predictions)` otherwise.
         """
+        p2 = getattr(self, "pose_p2", None)  # getattr keeps checkpoints trained before the P2 branch loadable
+        x_main = x[1:] if p2 is not None else x  # P2 is keypoint-only, never used by det/seg
         outputs = super().forward(x)
         preds = outputs[1] if isinstance(outputs, tuple) else outputs
-        proto = self.proto(x[0])  # mask protos
+        proto = self.proto(x_main[0])  # mask protos
         if isinstance(preds, dict):  # training and validating during training
             if "one2one" in preds:
                 preds["one2many"]["proto"] = proto
@@ -772,13 +778,19 @@ class PoseSegment(Detect):
         pose_head: torch.nn.Module | None = None,
     ) -> dict[str, torch.Tensor]:
         """Concatenate and return predicted boxes, class scores, mask coefficients, and keypoints."""
-        preds = super().forward_head(x, box_head, cls_head)
+        p2 = getattr(self, "pose_p2", None)  # optional P2 branch, keypoint-only
+        x_main = x[1:] if p2 is not None else x
+        preds = super().forward_head(x_main, box_head, cls_head)
+        bs = x_main[0].shape[0]  # batch size
         if mask_head is not None:
-            bs = x[0].shape[0]  # batch size
-            preds["mask_coefficient"] = torch.cat([mask_head[i](x[i]).view(bs, self.nm, -1) for i in range(self.nl)], 2)
+            preds["mask_coefficient"] = torch.cat(
+                [mask_head[i](x_main[i]).view(bs, self.nm, -1) for i in range(self.nl)], 2
+            )
         if pose_head is not None:
-            bs = x[0].shape[0]  # batch size
-            preds["kpts"] = torch.cat([pose_head[i](x[i]).view(bs, self.nk, -1) for i in range(self.nl)], 2)
+            feats = list(x_main)
+            if p2 is not None:  # add high-resolution P2 features to the finest pose level
+                feats[0] = feats[0] + p2(x[0])
+            preds["kpts"] = torch.cat([pose_head[i](feats[i]).view(bs, self.nk, -1) for i in range(self.nl)], 2)
         return preds
 
     def _inference(self, x: dict[str, torch.Tensor]) -> torch.Tensor:
@@ -805,7 +817,7 @@ class PoseSegment(Detect):
 
     def fuse(self) -> None:
         """Remove the unused detection branch and fuse prototypes for inference."""
-        super().fuse()
+        super().fuse()  # walks all submodules, so the optional P2 projection's BN is fused as well
         if hasattr(self.proto, "fuse"):
             self.proto.fuse()
 
