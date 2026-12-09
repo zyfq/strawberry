@@ -1,6 +1,0 @@
-tag=baseline_val images=99 gt=568 matched=517 fn=51 fp=3385
-box IoU mean/med 0.763/0.769
-mask IoU mean/med 0.896/0.941
-kp0 err 11.8px
-kp1 err 14.9px hit5=10.9%
-kp1 along abs 10.8px perp 8.3px
