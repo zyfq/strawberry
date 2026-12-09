@@ -9,7 +9,7 @@ mode: train # (str) YOLO 模式，如 train、val、predict、export、track、b
 # 训练设置 -------------------------------------------------------------------------------------------------------------
 model: # (str, 可选) 模型文件路径，如 yolo26n.pt 或 yolo26n.yaml
 data: # (str, 可选) 数据集文件路径，或分类数据集目录/名称
-epochs: 100 # (int) 训练轮数
+epochs: 150 # (int) 训练轮数
 time: # (float, 可选) 最长训练小时数；设置后覆盖 epochs
 patience: 100 # (int) 验证指标连续 N 轮不提升则早停
 batch: 16 # (int | float) 批大小：整数（如 16）、-1 自动批大小，或 (0.0,1.0) 的显存占比
